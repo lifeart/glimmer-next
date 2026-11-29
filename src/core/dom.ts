@@ -1762,9 +1762,9 @@ export function $_GET_SCOPES(hashOrCtx: Record<string, unknown> | any, ctx?: any
   return hashOrCtx[CONSTANTS.SCOPE_KEY]?.() || [];
 }
 
-// Older hosts may only provide a manager. Cache the class check so repeated
-// helper calls do not stringify the same function on every evaluation.
-const helperClassCache = new WeakMap<Function, boolean>();
+// Allocate only when a manager accepts a constructor and the host registry
+// does not identify it. Only class syntax is stable across registrations.
+let helperClassCache: WeakMap<Function, boolean> | undefined;
 
 function isCompatHelperDefinition(value: Function & { create?: unknown }): boolean {
   if (HOST_HOOKS.classifyContent?.(value) === 'helper') return true;
@@ -1780,10 +1780,11 @@ function isCompatHelperDefinition(value: Function & { create?: unknown }): boole
     return true;
   }
 
-  let isClass = helperClassCache.get(value);
+  const cache = helperClassCache ??= new WeakMap();
+  let isClass = cache.get(value);
   if (isClass === undefined) {
     isClass = /^class\b/.test(Function.prototype.toString.call(value));
-    helperClassCache.set(value, isClass);
+    cache.set(value, isClass);
   }
   return isClass;
 }
@@ -1852,8 +1853,8 @@ export const $_maybeHelper = (
     if (
       WITH_EMBER_INTEGRATION &&
       !EMBER_NATIVE &&
-      isCompatHelperDefinition(value) &&
-      $_MANAGERS.helper.canHandle(value)
+      $_MANAGERS.helper.canHandle(value) &&
+      isCompatHelperDefinition(value)
     ) {
       return $_MANAGERS.helper.handle(value, args, _hash);
     }

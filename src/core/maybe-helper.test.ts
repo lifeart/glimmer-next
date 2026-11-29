@@ -216,6 +216,26 @@ describe('$_maybeHelper()', () => {
       expect(handle).toHaveBeenCalledTimes(1);
     });
 
+    test('skips classification when the manager declines and observes later registration', () => {
+      const handle = installManager();
+      const helper = (value: number) => value;
+      const registered = new Set<unknown>();
+      const classify = vi.fn((value: unknown): 'helper' | undefined =>
+        registered.has(value) ? 'helper' : undefined,
+      );
+      HOST_HOOKS.classifyContent = classify;
+
+      vi.mocked($_MANAGERS.helper.canHandle).mockReturnValue(false);
+      expect($_maybeHelper(helper, [1])).toBe(1);
+      expect(classify).not.toHaveBeenCalled();
+
+      vi.mocked($_MANAGERS.helper.canHandle).mockReturnValue(true);
+      expect($_maybeHelper(helper, [2])).toBe(2);
+      registered.add(helper);
+      expect($_maybeHelper(helper, [3])).toBe('managed');
+      expect(handle).toHaveBeenCalledTimes(1);
+    });
+
     test('dispatches an anonymous class minified to class{} without a classifier', () => {
       const handle = installManager();
       HOST_HOOKS.classifyContent = undefined;
