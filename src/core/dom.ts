@@ -1766,10 +1766,23 @@ export function $_GET_SCOPES(hashOrCtx: Record<string, unknown> | any, ctx?: any
 // helper calls do not stringify the same function on every evaluation.
 const helperClassCache = new WeakMap<Function, boolean>();
 
-function isHelperClass(value: Function): boolean {
+function isCompatHelperDefinition(value: Function & { create?: unknown }): boolean {
+  if (HOST_HOOKS.classifyContent?.(value) === 'helper') return true;
+  if (!value.prototype) return false;
+
+  // ES5 output loses class syntax. For a host without a registry classifier,
+  // recognize the factory and instance methods the classic Ember manager uses.
+  if (
+    !HOST_HOOKS.classifyContent &&
+    typeof value.create === 'function' &&
+    typeof value.prototype.compute === 'function'
+  ) {
+    return true;
+  }
+
   let isClass = helperClassCache.get(value);
   if (isClass === undefined) {
-    isClass = Function.prototype.toString.call(value).startsWith('class ');
+    isClass = /^class\b/.test(Function.prototype.toString.call(value));
     helperClassCache.set(value, isClass);
   }
   return isClass;
@@ -1839,7 +1852,7 @@ export const $_maybeHelper = (
     if (
       WITH_EMBER_INTEGRATION &&
       !EMBER_NATIVE &&
-      (HOST_HOOKS.classifyContent?.(value) === 'helper' || isHelperClass(value)) &&
+      isCompatHelperDefinition(value) &&
       $_MANAGERS.helper.canHandle(value)
     ) {
       return $_MANAGERS.helper.handle(value, args, _hash);

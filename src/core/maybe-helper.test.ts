@@ -1,4 +1,6 @@
 import { afterEach, describe, test, expect, vi } from 'vitest';
+import { transpile, ScriptTarget } from 'typescript';
+import { minify } from 'terser';
 import {
   $_maybeHelper,
   $_unwrapHelperArg,
@@ -212,6 +214,34 @@ describe('$_maybeHelper()', () => {
       const plain = (...args: unknown[]) => args;
       expect($_maybeHelper(plain, [1, 2], named)).toEqual([1, 2]);
       expect(handle).toHaveBeenCalledTimes(1);
+    });
+
+    test('dispatches an anonymous class minified to class{} without a classifier', () => {
+      const handle = installManager();
+      HOST_HOOKS.classifyContent = undefined;
+      // Preserve the exact source spelling through the test transpiler.
+      const definition = new Function('return class{}')();
+      expect($_maybeHelper(definition, [], {})).toBe('managed');
+      expect(handle).toHaveBeenCalledWith(definition, [], {});
+    });
+
+    test('dispatches a classic helper compiled to ES5 and minified', async () => {
+      const es5 = transpile(`
+        class Helper { static create() { return new this(); } }
+        class Greeting extends Helper { compute() { return 'hello'; } }
+        module.exports = Greeting;
+      `, { target: ScriptTarget.ES5 });
+      const { code } = await minify(es5, { ecma: 5, toplevel: true });
+      const mod = { exports: undefined };
+      new Function('module', code!)(mod);
+      const definition = mod.exports;
+
+      const handle = installManager();
+      HOST_HOOKS.classifyContent = (value) => value === definition ? 'helper' : undefined;
+      expect($_maybeHelper(definition, [], {})).toBe('managed');
+      HOST_HOOKS.classifyContent = undefined;
+      expect($_maybeHelper(definition, [], {})).toBe('managed');
+      expect(handle).toHaveBeenCalledTimes(2);
     });
 
     test('dispatches a helper subclass when the host has no classifier', () => {
