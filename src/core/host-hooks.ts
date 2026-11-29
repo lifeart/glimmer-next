@@ -380,9 +380,8 @@ export interface HostHooks {
    *     as content;
    *   - `undefined` / `null`: not a host construct (text: `String(value)`; a
    *     plain function keeps being called, as gxt always did).
-   * Consulted only once the EMBER_NATIVE runtime registered the dynamic-content
-   * binding (dom.ts); a gxt `$_tpl` template function is a component without
-   * asking.
+   * The Ember compatibility runtime also uses the 'helper' result to dispatch
+   * explicitly managed functions at helper call sites.
    */
   classifyContent?: (value: unknown) => 'html' | 'component' | 'helper' | null | undefined;
   /**

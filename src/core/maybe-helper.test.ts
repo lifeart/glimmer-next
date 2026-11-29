@@ -1,4 +1,4 @@
-import { describe, test, expect } from 'vitest';
+import { afterEach, describe, test, expect, vi } from 'vitest';
 import {
   $_maybeHelper,
   $_unwrapHelperArg,
@@ -8,6 +8,8 @@ import {
   $_modifierHelper,
 } from './dom';
 import { cell } from '@/core/reactive';
+import { HOST_HOOKS } from './host-hooks';
+import { $_MANAGERS } from './manager-integration';
 
 describe('$_unwrapHelperArg()', () => {
   describe('primitives', () => {
@@ -176,6 +178,50 @@ describe('$_maybeHelper()', () => {
       const result = $_maybeHelper(myHelper, [], {});
 
       expect(result).toBe(null);
+    });
+  });
+
+  describe('Ember compatibility helper dispatch', () => {
+    const classifyContent = HOST_HOOKS.classifyContent;
+
+    afterEach(() => {
+      HOST_HOOKS.classifyContent = classifyContent;
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    function installManager() {
+      vi.stubGlobal('WITH_EMBER_INTEGRATION', true);
+      vi.stubGlobal('EMBER_NATIVE', false);
+      // The Ember manager also accepts ordinary functions via its default manager.
+      vi.spyOn($_MANAGERS.helper, 'canHandle').mockReturnValue(true);
+      return vi.spyOn($_MANAGERS.helper, 'handle').mockReturnValue('managed');
+    }
+
+    test('dispatches a registered function with its original positional and named arguments', () => {
+      const handle = installManager();
+      const definition = vi.fn();
+      HOST_HOOKS.classifyContent = (value) => value === definition ? 'helper' : undefined;
+      const positional = [() => 'value'];
+      const named = { unit: 'kg' };
+
+      expect($_maybeHelper(definition, positional, named)).toBe('managed');
+      expect(handle).toHaveBeenCalledWith(definition, positional, named);
+      expect(definition).not.toHaveBeenCalled();
+
+      const plain = (...args: unknown[]) => args;
+      expect($_maybeHelper(plain, [1, 2], named)).toEqual([1, 2]);
+      expect(handle).toHaveBeenCalledTimes(1);
+    });
+
+    test('dispatches a helper subclass when the host has no classifier', () => {
+      const handle = installManager();
+      HOST_HOOKS.classifyContent = undefined;
+      class Helper {}
+      class Greeting extends Helper {}
+
+      expect($_maybeHelper(Greeting, [], {})).toBe('managed');
+      expect(handle).toHaveBeenCalledWith(Greeting, [], {});
     });
   });
 
