@@ -10,7 +10,7 @@ import {
   $_modifierHelper,
 } from './dom';
 import { cell } from '@/core/reactive';
-import { HOST_HOOKS } from './host-hooks';
+import { createCachedContentClassifier, HOST_HOOKS } from './host-hooks';
 import { $_MANAGERS } from './manager-integration';
 
 describe('$_unwrapHelperArg()', () => {
@@ -236,6 +236,31 @@ describe('$_maybeHelper()', () => {
       expect(handle).toHaveBeenCalledTimes(1);
     });
 
+    test('reuses callable classifications until the host invalidates them', () => {
+      installManager();
+      const helper = () => 'plain';
+      const registered = new Set<Function>();
+      const classify = vi.fn((value: unknown) =>
+        typeof value === 'function' && registered.has(value) ? 'helper' as const : undefined,
+      );
+      const cache = createCachedContentClassifier(classify);
+      HOST_HOOKS.classifyContent = cache.classifyContent;
+      expect($_maybeHelper(helper, [])).toBe('plain');
+      expect($_maybeHelper(helper, [])).toBe('plain');
+      expect(classify).toHaveBeenCalledTimes(1);
+
+      registered.add(helper);
+      cache.invalidate();
+      expect($_maybeHelper(helper, [])).toBe('managed');
+      expect($_maybeHelper(helper, [])).toBe('managed');
+      expect(classify).toHaveBeenCalledTimes(2);
+
+      registered.delete(helper);
+      cache.invalidate();
+      expect($_maybeHelper(helper, [])).toBe('plain');
+      expect(classify).toHaveBeenCalledTimes(3);
+    });
+
     test('dispatches an anonymous class minified to class{} without a classifier', () => {
       const handle = installManager();
       HOST_HOOKS.classifyContent = undefined;
@@ -256,12 +281,16 @@ describe('$_maybeHelper()', () => {
       new Function('module', code!)(mod);
       const definition = mod.exports;
 
-      const handle = installManager();
+      const handle = installManager().mockImplementation((helper) =>
+        (helper as { create(): { compute(): string } }).create().compute(),
+      );
       HOST_HOOKS.classifyContent = (value) => value === definition ? 'helper' : undefined;
-      expect($_maybeHelper(definition, [], {})).toBe('managed');
+      expect($_maybeHelper(definition, [], {})).toBe('hello');
+      HOST_HOOKS.classifyContent = () => undefined;
+      expect($_maybeHelper(definition, [], {})).toBe('hello');
       HOST_HOOKS.classifyContent = undefined;
-      expect($_maybeHelper(definition, [], {})).toBe('managed');
-      expect(handle).toHaveBeenCalledTimes(2);
+      expect($_maybeHelper(definition, [], {})).toBe('hello');
+      expect(handle).toHaveBeenCalledTimes(3);
     });
 
     test('dispatches a helper subclass when the host has no classifier', () => {

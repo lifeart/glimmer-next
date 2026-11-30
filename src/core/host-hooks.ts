@@ -497,6 +497,32 @@ export function hostAssertFailed(message: string): never {
   throw new Error(message);
 }
 
+/**
+ * Memoize content classifications for functions in a host with observable
+ * registry changes. Install classifyContent with registerHostHooks and call
+ * invalidate() whenever a callable could change kind, including inherited
+ * helper/component registrations. Other values are classified on every read.
+ */
+export function createCachedContentClassifier(classify: NonNullable<HostHooks['classifyContent']>) {
+  // false represents a cached undefined result, distinct from a cache miss.
+  type Kind = Exclude<ReturnType<typeof classify>, undefined> | false;
+  let kinds = new WeakMap<Function, Kind>();
+  return {
+    classifyContent(this: HostHooks, value: unknown) {
+      if (typeof value !== 'function') return classify.call(this, value);
+      const current = kinds;
+      const cached = current.get(value);
+      if (cached !== undefined) return cached === false ? undefined : cached;
+      const kind = classify.call(this, value);
+      current.set(value, kind === undefined ? false : kind);
+      return kind;
+    },
+    invalidate() {
+      kinds = new WeakMap();
+    },
+  };
+}
+
 export function registerHostHooks(hooks: HostHooks): void {
   for (const key of Object.keys(hooks) as Array<keyof HostHooks>) {
     const value = hooks[key];

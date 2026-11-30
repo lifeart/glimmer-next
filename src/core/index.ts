@@ -106,6 +106,7 @@ export {
 export { cId } from '@/core/tree';
 export {
   registerHostHooks,
+  createCachedContentClassifier,
   type HostHooks,
   type ConditionBranchMeta,
 } from '@/core/host-hooks';

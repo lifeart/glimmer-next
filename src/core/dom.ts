@@ -1767,13 +1767,14 @@ export function $_GET_SCOPES(hashOrCtx: Record<string, unknown> | any, ctx?: any
 let helperClassCache: WeakMap<Function, boolean> | undefined;
 
 function isCompatHelperDefinition(value: Function & { create?: unknown }): boolean {
-  if (HOST_HOOKS.classifyContent?.(value) === 'helper') return true;
+  const kind = HOST_HOOKS.classifyContent?.(value);
+  if (kind === 'helper') return true;
   if (!value.prototype) return false;
 
-  // ES5 output loses class syntax. For a host without a registry classifier,
-  // recognize the factory and instance methods the classic Ember manager uses.
+  // A content classifier can leave classic helpers unclassified. Their
+  // factory and instance methods survive downlevel compilation to ES5.
   if (
-    !HOST_HOOKS.classifyContent &&
+    kind == null &&
     typeof value.create === 'function' &&
     typeof value.prototype.compute === 'function'
   ) {
