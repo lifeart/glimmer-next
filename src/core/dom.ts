@@ -1762,11 +1762,33 @@ export function $_GET_SCOPES(hashOrCtx: Record<string, unknown> | any, ctx?: any
   return hashOrCtx[CONSTANTS.SCOPE_KEY]?.() || [];
 }
 
-// Caches for is-this-function-an-ES6-class probing in $_maybeHelper.
-// Two WeakSets avoid the per-call Function.prototype.toString cost which is
-// not free (V8 has to look up source code or recompose it).
-const __gxtClassFns = new WeakSet<Function>();
-const __gxtNonClassFns = new WeakSet<Function>();
+// Allocate only when a manager accepts a constructor and the host registry
+// does not identify it. Only class syntax is stable across registrations.
+let helperClassCache: WeakMap<Function, boolean> | undefined;
+
+function isCompatHelperDefinition(value: Function & { create?: unknown }): boolean {
+  const kind = HOST_HOOKS.classifyContent?.(value);
+  if (kind === 'helper') return true;
+  if (!value.prototype) return false;
+
+  // A content classifier can leave classic helpers unclassified. Their
+  // factory and instance methods survive downlevel compilation to ES5.
+  if (
+    kind == null &&
+    typeof value.create === 'function' &&
+    typeof value.prototype.compute === 'function'
+  ) {
+    return true;
+  }
+
+  const cache = helperClassCache ??= new WeakMap();
+  let isClass = cache.get(value);
+  if (isClass === undefined) {
+    isClass = /^class\b/.test(Function.prototype.toString.call(value));
+    cache.set(value, isClass);
+  }
+  return isClass;
+}
 
 export const $_maybeHelper = (
   value: any,
@@ -1827,37 +1849,15 @@ export const $_maybeHelper = (
         return value($_unwrapArgs(runtimeArgs), hash);
       };
     }
-    // ES6 class-based helpers (e.g. `class Custom extends Helper {}` in strict mode)
-    // cannot be invoked without `new`. Route them through the helper manager so
-    // classic Ember helper lifecycle (recompute, compute with positional/named)
-    // is honored. Detection: `isHelperFactory` is declared statically on Ember's
-    // `Helper` class and inherited by all subclasses. Only engage this path when
-    // WITH_EMBER_INTEGRATION is enabled and a manager claims the value, so plain
-    // function helpers continue through the direct-call fallback below.
-    if (WITH_EMBER_INTEGRATION && value.isHelperFactory === true) {
-      if ($_MANAGERS.helper.canHandle(value)) {
-        return $_MANAGERS.helper.handle(value, args, _hash);
-      }
-    }
-    if (WITH_EMBER_INTEGRATION) {
-      // Class-based helpers without `isHelperFactory` (custom manager-registered
-      // classes) cannot be invoked without `new`. We detect them via
-      // `Function.prototype.toString` once per value and cache the answer in a
-      // module-local WeakSet. This avoids the try/catch around the hot
-      // `value(...)` invocation, which V8 deopts.
-      let isClass: boolean;
-      if (__gxtNonClassFns.has(value)) {
-        isClass = false;
-      } else if (__gxtClassFns.has(value)) {
-        isClass = true;
-      } else {
-        const src = Function.prototype.toString.call(value);
-        isClass = src.charCodeAt(0) === 99 /* 'c' */ && src.startsWith('class ');
-        (isClass ? __gxtClassFns : __gxtNonClassFns).add(value);
-      }
-      if (isClass && $_MANAGERS.helper.canHandle(value)) {
-        return $_MANAGERS.helper.handle(value, args, _hash);
-      }
+    // A compat manager may accept every function. Use the host's explicit
+    // helper classification so ordinary functions keep their spread arguments.
+    if (
+      WITH_EMBER_INTEGRATION &&
+      !EMBER_NATIVE &&
+      $_MANAGERS.helper.canHandle(value) &&
+      isCompatHelperDefinition(value)
+    ) {
+      return $_MANAGERS.helper.handle(value, args, _hash);
     }
     return value(...$_unwrapArgs(args));
   }

@@ -380,9 +380,8 @@ export interface HostHooks {
    *     as content;
    *   - `undefined` / `null`: not a host construct (text: `String(value)`; a
    *     plain function keeps being called, as gxt always did).
-   * Consulted only once the EMBER_NATIVE runtime registered the dynamic-content
-   * binding (dom.ts); a gxt `$_tpl` template function is a component without
-   * asking.
+   * The Ember compatibility runtime also uses the 'helper' result to dispatch
+   * explicitly managed functions at helper call sites.
    */
   classifyContent?: (value: unknown) => 'html' | 'component' | 'helper' | null | undefined;
   /**
@@ -496,6 +495,32 @@ export function hostAssertFailed(message: string): never {
   const hook = HOST_HOOKS.assert;
   if (hook !== undefined) hook(message);
   throw new Error(message);
+}
+
+/**
+ * Memoize content classifications for functions in a host with observable
+ * registry changes. Install classifyContent with registerHostHooks and call
+ * invalidate() whenever a callable could change kind, including inherited
+ * helper/component registrations. Other values are classified on every read.
+ */
+export function createCachedContentClassifier(classify: NonNullable<HostHooks['classifyContent']>) {
+  // false represents a cached undefined result, distinct from a cache miss.
+  type Kind = Exclude<ReturnType<typeof classify>, undefined> | false;
+  let kinds = new WeakMap<Function, Kind>();
+  return {
+    classifyContent(this: HostHooks, value: unknown) {
+      if (typeof value !== 'function') return classify.call(this, value);
+      const current = kinds;
+      const cached = current.get(value);
+      if (cached !== undefined) return cached === false ? undefined : cached;
+      const kind = classify.call(this, value);
+      current.set(value, kind === undefined ? false : kind);
+      return kind;
+    },
+    invalidate() {
+      kinds = new WeakMap();
+    },
+  };
 }
 
 export function registerHostHooks(hooks: HostHooks): void {

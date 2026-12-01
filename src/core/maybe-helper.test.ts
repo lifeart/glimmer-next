@@ -1,4 +1,6 @@
-import { describe, test, expect } from 'vitest';
+import { afterEach, describe, test, expect, vi } from 'vitest';
+import { transpile, ScriptTarget } from 'typescript';
+import { minify } from 'terser';
 import {
   $_maybeHelper,
   $_unwrapHelperArg,
@@ -8,6 +10,8 @@ import {
   $_modifierHelper,
 } from './dom';
 import { cell } from '@/core/reactive';
+import { createCachedContentClassifier, HOST_HOOKS } from './host-hooks';
+import { $_MANAGERS } from './manager-integration';
 
 describe('$_unwrapHelperArg()', () => {
   describe('primitives', () => {
@@ -176,6 +180,127 @@ describe('$_maybeHelper()', () => {
       const result = $_maybeHelper(myHelper, [], {});
 
       expect(result).toBe(null);
+    });
+  });
+
+  describe('Ember compatibility helper dispatch', () => {
+    const classifyContent = HOST_HOOKS.classifyContent;
+
+    afterEach(() => {
+      HOST_HOOKS.classifyContent = classifyContent;
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    function installManager() {
+      vi.stubGlobal('WITH_EMBER_INTEGRATION', true);
+      vi.stubGlobal('EMBER_NATIVE', false);
+      // The Ember manager also accepts ordinary functions via its default manager.
+      vi.spyOn($_MANAGERS.helper, 'canHandle').mockReturnValue(true);
+      return vi.spyOn($_MANAGERS.helper, 'handle').mockReturnValue('managed');
+    }
+
+    test('dispatches a registered function with its original positional and named arguments', () => {
+      const handle = installManager();
+      const definition = vi.fn();
+      HOST_HOOKS.classifyContent = (value) => value === definition ? 'helper' : undefined;
+      const positional = [() => 'value'];
+      const named = { unit: 'kg' };
+
+      expect($_maybeHelper(definition, positional, named)).toBe('managed');
+      expect(handle).toHaveBeenCalledWith(definition, positional, named);
+      expect(definition).not.toHaveBeenCalled();
+
+      const plain = (...args: unknown[]) => args;
+      expect($_maybeHelper(plain, [1, 2], named)).toEqual([1, 2]);
+      expect(handle).toHaveBeenCalledTimes(1);
+    });
+
+    test('skips classification when the manager declines and observes later registration', () => {
+      const handle = installManager();
+      const helper = (value: number) => value;
+      const registered = new Set<unknown>();
+      const classify = vi.fn((value: unknown): 'helper' | undefined =>
+        registered.has(value) ? 'helper' : undefined,
+      );
+      HOST_HOOKS.classifyContent = classify;
+
+      vi.mocked($_MANAGERS.helper.canHandle).mockReturnValue(false);
+      expect($_maybeHelper(helper, [1])).toBe(1);
+      expect(classify).not.toHaveBeenCalled();
+
+      vi.mocked($_MANAGERS.helper.canHandle).mockReturnValue(true);
+      expect($_maybeHelper(helper, [2])).toBe(2);
+      registered.add(helper);
+      expect($_maybeHelper(helper, [3])).toBe('managed');
+      expect(handle).toHaveBeenCalledTimes(1);
+    });
+
+    test('reuses callable classifications until the host invalidates them', () => {
+      installManager();
+      const helper = () => 'plain';
+      const registered = new Set<Function>();
+      const classify = vi.fn((value: unknown) =>
+        typeof value === 'function' && registered.has(value) ? 'helper' as const : undefined,
+      );
+      const cache = createCachedContentClassifier(classify);
+      HOST_HOOKS.classifyContent = cache.classifyContent;
+      expect($_maybeHelper(helper, [])).toBe('plain');
+      expect($_maybeHelper(helper, [])).toBe('plain');
+      expect(classify).toHaveBeenCalledTimes(1);
+
+      registered.add(helper);
+      cache.invalidate();
+      expect($_maybeHelper(helper, [])).toBe('managed');
+      expect($_maybeHelper(helper, [])).toBe('managed');
+      expect(classify).toHaveBeenCalledTimes(2);
+
+      registered.delete(helper);
+      cache.invalidate();
+      expect($_maybeHelper(helper, [])).toBe('plain');
+      expect(classify).toHaveBeenCalledTimes(3);
+    });
+
+    test('dispatches an anonymous class minified to class{} without a classifier', () => {
+      const handle = installManager();
+      HOST_HOOKS.classifyContent = undefined;
+      // Preserve the exact source spelling through the test transpiler.
+      const definition = new Function('return class{}')();
+      expect($_maybeHelper(definition, [], {})).toBe('managed');
+      expect(handle).toHaveBeenCalledWith(definition, [], {});
+    });
+
+    test('dispatches a classic helper compiled to ES5 and minified', async () => {
+      const es5 = transpile(`
+        class Helper { static create() { return new this(); } }
+        class Greeting extends Helper { compute() { return 'hello'; } }
+        module.exports = Greeting;
+      `, { target: ScriptTarget.ES5 });
+      const { code } = await minify(es5, { ecma: 5, toplevel: true });
+      const mod = { exports: undefined };
+      new Function('module', code!)(mod);
+      const definition = mod.exports;
+
+      const handle = installManager().mockImplementation((helper) =>
+        (helper as { create(): { compute(): string } }).create().compute(),
+      );
+      HOST_HOOKS.classifyContent = (value) => value === definition ? 'helper' : undefined;
+      expect($_maybeHelper(definition, [], {})).toBe('hello');
+      HOST_HOOKS.classifyContent = () => undefined;
+      expect($_maybeHelper(definition, [], {})).toBe('hello');
+      HOST_HOOKS.classifyContent = undefined;
+      expect($_maybeHelper(definition, [], {})).toBe('hello');
+      expect(handle).toHaveBeenCalledTimes(3);
+    });
+
+    test('dispatches a helper subclass when the host has no classifier', () => {
+      const handle = installManager();
+      HOST_HOOKS.classifyContent = undefined;
+      class Helper {}
+      class Greeting extends Helper {}
+
+      expect($_maybeHelper(Greeting, [], {})).toBe('managed');
+      expect(handle).toHaveBeenCalledWith(Greeting, [], {});
     });
   });
 
