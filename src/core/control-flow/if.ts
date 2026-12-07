@@ -27,7 +27,7 @@ import {
   RENDERED_NODES_PROPERTY,
   COMPONENT_ID_PROPERTY,
 } from '@/core/shared';
-import { cId, addToTree, nativeTreeParent } from '@/core/tree';
+import { cId, addToTree, nativeTreeParent, CHILD, TREE } from '@/core/tree';
 import { opcodeFor } from '@/core/vm';
 import { initDOM } from '@/core/context';
 import { setParentContext, getParentContext } from '../tracking';
@@ -617,12 +617,22 @@ export class IfCondition {
  * as it renders them, so they stay when a later component of the branch
  * throws in its constructor. Elements only: text and nested blocks rendered
  * before the error are not kept.
+ *
+ * The components the branch created before the error are its branch too
+ * (`prevComponent`), so they are destroyed with it, as Glimmer destroys what a
+ * block rendered with the block. A component joins the tree of the block it
+ * renders in as it starts, so they are the block's tree children the render
+ * added. The block's teardown destroys its branch, not its tree children:
+ * left there, they would live on.
  */
 function renderKeepingPartialBranch(
   block: IfCondition,
   nextBranch: (ifContext: IfCondition) => GenericReturnType,
 ): GenericReturnType {
   const mark = openBranchJournal();
+  const id = block[COMPONENT_ID_PROPERTY];
+  const before = CHILD.get(id);
+  const childrenBefore = before === undefined || before.size === 0 ? null : new Set(before);
   try {
     return nextBranch(block);
   } catch (error) {
@@ -633,6 +643,19 @@ function renderKeepingPartialBranch(
       api.insert(parent, kept[i], placeholder);
     }
     block.branchDomNodes = kept;
+    const created: ComponentLike[] = [];
+    const children = CHILD.get(id);
+    if (children !== undefined) {
+      for (const childId of children) {
+        if (childrenBefore !== null && childrenBefore.has(childId)) continue;
+        const child = TREE.get(childId);
+        if (child !== undefined) created.push(child);
+      }
+    }
+    if (created.length > 0) {
+      block.prevComponent = created as unknown as GenericReturnType;
+      unregisterFromParent(created);
+    }
     throw error;
   } finally {
     closeBranchJournal(mark);
