@@ -94,6 +94,10 @@ export class IfCondition {
   // inserts nodes directly into the parent without threading them back into
   // the IfCondition's component tree).
   branchDomNodes: Array<Node> = [];
+  // Ember compat: the components a branch that threw while it rendered created
+  // before the error (see `renderKeepingPartialBranch`). They are torn down
+  // with the branch, synchronously, like the elements it kept.
+  partialComponents: Array<ComponentLike> | null = null;
   // Per-branch destructor-owner ctx for the CURRENTLY-rendered branch, created
   // in `renderState` ONLY when a host installed `HOST_HOOKS.onConditionBranchSwap`
   // (otherwise stays `null` for the instance's whole life — zero allocation).
@@ -319,7 +323,11 @@ export class IfCondition {
         this.destroyPromise = null;
       });
       return;
-    } else if (this.prevComponent || this.branchDomNodes.length > 0) {
+    } else if (
+      this.prevComponent ||
+      this.branchDomNodes.length > 0 ||
+      this.partialComponents !== null
+    ) {
       const isEmptyArray = Array.isArray(this.prevComponent) && this.prevComponent.length === 0;
       // Under Ember integration, destroy the previous branch synchronously for
       // immediate DOM updates. Gated on `WITH_EMBER_INTEGRATION` (a build-time
@@ -332,7 +340,11 @@ export class IfCondition {
       }
       // Fast path: nothing meaningful to async-destroy and no orphan DOM —
       // just render the next branch synchronously.
-      if (isEmptyArray && this.branchDomNodes.length === 0) {
+      if (
+        isEmptyArray &&
+        this.branchDomNodes.length === 0 &&
+        this.partialComponents === null
+      ) {
         this.prevComponent = null;
         if (!this.validateEpoch(runNumber)) {
           return;
@@ -459,8 +471,23 @@ export class IfCondition {
     }
   }
 
+  /**
+   * Ember compat: destroy the components a branch that threw created before
+   * the error, synchronously. Both teardown paths call it before anything
+   * they await, so a block whose render threw is gone, its components and its
+   * kept elements, when its destroy returns, as Glimmer's is.
+   */
+  destroyPartialBranch() {
+    const partial = this.partialComponents;
+    if (partial !== null) {
+      this.partialComponents = null;
+      destroyElementSync(partial, false, this.api);
+    }
+  }
+
   destroyBranchSync() {
     this.teardownBranchCtx();
+    this.destroyPartialBranch();
     const branch = this.prevComponent;
     this.prevComponent = null;
     if (branch !== null) {
@@ -471,6 +498,7 @@ export class IfCondition {
 
   async destroyBranch() {
     this.teardownBranchCtx();
+    this.destroyPartialBranch();
     const branch = this.prevComponent;
     this.prevComponent = null;
     if (branch !== null) {
@@ -618,12 +646,14 @@ export class IfCondition {
  * throws in its constructor. Elements only: text and nested blocks rendered
  * before the error are not kept.
  *
- * The components the branch created before the error are its branch too
- * (`prevComponent`), so they are destroyed with it, as Glimmer destroys what a
- * block rendered with the block. A component joins the tree of the block it
- * renders in as it starts, so they are the block's tree children the render
- * added. The block's teardown destroys its branch, not its tree children:
- * left there, they would live on.
+ * The components the branch created before the error are torn down with it
+ * (`partialComponents`), as Glimmer destroys what a block rendered with the
+ * block. A component joins the tree of the block it renders in as it starts,
+ * so they are the block's tree children the render added. The block's
+ * teardown destroys its branch, not its tree children: left there, they would
+ * live on. They are not `prevComponent`: the block's async `destroy` awaits
+ * the destruction of `prevComponent` before it removes the kept elements, and
+ * those must be gone when the destroy returns.
  */
 function renderKeepingPartialBranch(
   block: IfCondition,
@@ -653,7 +683,7 @@ function renderKeepingPartialBranch(
       }
     }
     if (created.length > 0) {
-      block.prevComponent = created as unknown as GenericReturnType;
+      block.partialComponents = created;
       unregisterFromParent(created);
     }
     throw error;

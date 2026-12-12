@@ -18,6 +18,7 @@ import { syncDom, takeRenderingControl } from './runtime';
 import { COMPONENT_ID_PROPERTY, $template } from './shared';
 import { cId } from './tree';
 import { registerDestructor } from './glimmer/destroyable';
+import { destroyElementSync } from './destroy';
 
 type RuntimeConstants = { TRY_CATCH_ERROR_HANDLING: boolean };
 const runtime = globalThis as unknown as RuntimeConstants;
@@ -128,6 +129,29 @@ describe('Ember compat: a branch that throws keeps what it rendered before the e
     expect(await syncError()).toBe(undefined);
     await Promise.resolve();
     expect(events).toEqual(['child created', 'child destroyed']);
+  });
+
+  // Glimmer's "throwing an error during component construction does not put
+  // result into a bad state" tests check the DOM right after the destroy.
+  test('the block is gone when the destroy of its parent returns', async () => {
+    const events: string[] = [];
+    const Child = recorded(events, 'child');
+    const show = cell(false);
+    const root = compat.render(
+      compileCompat('{{#if this.show.value}}<div class="first"></div><Child/><div class="second"></div><Foo/>{{/if}}', {
+        Child,
+        Foo,
+      }),
+      { show },
+    );
+    show.update(true);
+    expect(String(await syncError())).toContain('something went wrong!');
+    expect(compat.fixture.container.querySelector('.second')).not.toBe(null);
+    destroyElementSync(root, false, compat.fixture.api);
+    expect(events).toEqual(['child created', 'child destroyed']);
+    for (const name of ['first', 'child', 'second']) {
+      expect(compat.fixture.container.querySelector(`.${name}`)).toBe(null);
+    }
   });
 
   test('a branch that renders is unchanged (guard)', async () => {

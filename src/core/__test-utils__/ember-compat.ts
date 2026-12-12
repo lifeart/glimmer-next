@@ -49,8 +49,11 @@ export function compileCompat(
 
 export interface CompatRuntime {
   readonly fixture: DOMFixture;
-  /** Render `template` as a component whose node carries `self`'s fields. */
-  render(template: CompatTemplate, self?: Record<string, unknown>): void;
+  /**
+   * Render `template` as a component whose node carries `self`'s fields;
+   * returns the render's parent node, whose destruction tears the render down.
+   */
+  render(template: CompatTemplate, self?: Record<string, unknown>): Component<any>;
 }
 
 /** Turn the compat runtime on for each test of the calling file. */
@@ -84,6 +87,7 @@ export function useEmberCompatRuntime(): CompatRuntime {
       };
       const instance = $_c(Host as any, $_args({}, false, $_edp as any), parent);
       renderElement(fixture.api, parent, fixture.container, instance);
+      return parent;
     },
   };
 }
