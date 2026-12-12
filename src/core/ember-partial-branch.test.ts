@@ -15,6 +15,9 @@ import { describe, test, expect, beforeEach, afterEach } from 'vitest';
 import { compileCompat, useEmberCompatRuntime } from './__test-utils__/ember-compat';
 import { cell } from './reactive';
 import { syncDom, takeRenderingControl } from './runtime';
+import { COMPONENT_ID_PROPERTY, $template } from './shared';
+import { cId } from './tree';
+import { registerDestructor } from './glimmer/destroyable';
 
 type RuntimeConstants = { TRY_CATCH_ERROR_HANDLING: boolean };
 const runtime = globalThis as unknown as RuntimeConstants;
@@ -80,6 +83,51 @@ describe('Ember compat: a branch that throws keeps what it rendered before the e
     show.update(false);
     expect(await syncError()).toBe(undefined);
     expect(html()).toBe(placeholder);
+  });
+
+  // A component whose node records its creation and its destruction.
+  function recorded(events: string[], name: string) {
+    const template = compileCompat(`<span class="${name}"></span>`);
+    return function () {
+      const node = { [COMPONENT_ID_PROPERTY]: cId(), [$template]: template };
+      events.push(`${name} created`);
+      registerDestructor(node, () => {
+        events.push(`${name} destroyed`);
+      });
+      return node;
+    };
+  }
+
+  test('a component rendered before the error is destroyed with the branch', async () => {
+    const events: string[] = [];
+    const Child = recorded(events, 'child');
+    const show = cell(false);
+    compat.render(compileCompat('{{#if this.show.value}}<Child/><Foo/>{{/if}}', { Child, Foo }), { show });
+    const placeholder = html();
+    show.update(true);
+    expect(String(await syncError())).toContain('something went wrong!');
+    expect(events).toEqual(['child created']);
+    show.update(false);
+    expect(await syncError()).toBe(undefined);
+    expect(events).toEqual(['child created', 'child destroyed']);
+    expect(html()).toBe(placeholder);
+  });
+
+  test('a component rendered before the error is destroyed with the block', async () => {
+    const events: string[] = [];
+    const Child = recorded(events, 'child');
+    const outer = cell(true);
+    const show = cell(false);
+    compat.render(
+      compileCompat('{{#if this.outer.value}}{{#if this.show.value}}<Child/><Foo/>{{/if}}{{/if}}', { Child, Foo }),
+      { outer, show },
+    );
+    show.update(true);
+    expect(String(await syncError())).toContain('something went wrong!');
+    outer.update(false);
+    expect(await syncError()).toBe(undefined);
+    await Promise.resolve();
+    expect(events).toEqual(['child created', 'child destroyed']);
   });
 
   test('a branch that renders is unchanged (guard)', async () => {
