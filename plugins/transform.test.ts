@@ -244,6 +244,19 @@ describe('Transform Function', () => {
       }
     });
 
+    test('a template() call with a string literal compiles as with a template literal', () => {
+      const withLiteral = `
+        import { template as compileTimeTemplate } from '@ember/template-compiler';
+        let each = 1;
+        export const Bar = compileTimeTemplate(\`{{#each}}{{/each}}\`, { scope: () => ({ each }) });
+      `;
+      const withString = withLiteral.replace('`{{#each}}{{/each}}`', "'{{#each}}{{/each}}'");
+      expect(withString).not.toEqual(withLiteral);
+      const fromLiteral = transform(withLiteral, 'literal.gjs', 'development', false, syncFlags) as TransformResult;
+      const fromString = transform(withString, 'literal.gjs', 'development', false, syncFlags) as TransformResult;
+      expect(fromString.code).toEqual(fromLiteral.code);
+    });
+
     test('babel plugin state does not leak between files', () => {
       const sourceWithAlias = `
         import { template as template_foo } from '@ember/template-compiler';
