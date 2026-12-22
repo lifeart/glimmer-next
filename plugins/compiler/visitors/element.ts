@@ -20,6 +20,7 @@ import { getNodeRange, serializeValueToString, getAttributeNameRange, getPathExp
 import { withElementContext, addWarning, isArgComponentTag } from '../context';
 import { looseComponentTagName } from './loose';
 import { SYMBOLS, INTERNAL_HELPERS } from '../serializers/symbols';
+import { blockSlotName } from '../utils/js-utils';
 
 /**
  * Get the visit function from context.
@@ -210,7 +211,8 @@ export function visitElement(
   node: ASTv1.ElementNode
 ): HBSNode {
   const range = getNodeRange(node);
-  let actualTag = node.tag;
+  // A named block: `<:else>` fills the slot `<:inverse>` names.
+  let actualTag = node.tag.startsWith(':') ? `:${blockSlotName(node.tag.slice(1))}` : node.tag;
 
   // Glimmer: a lowercase tag with a dash (`<x-foo>`) is a custom element, never
   // a component, even when a component of that name exists (its own template

@@ -884,15 +884,23 @@ export function setNodeCounter(n: number): void {
   NODE_COUNTER = n;
 }
 
+// A component's `{{else}}` block, `<:else>` and `<:inverse>` are one block,
+// which the compiler names `inverse` (as Glimmer, which names it `else`, takes
+// either name): `(has-block "else")` looks it up too.
+function blockName(name: string) {
+  return name === 'else' ? 'inverse' : name;
+}
+
 export function $_hasBlock(slots: Record<string, unknown>, name = 'default') {
-  return name in slots && slots[name] !== undefined;
+  const slot = blockName(name);
+  return slot in slots && slots[slot] !== undefined;
 }
 
 export function $_hasBlockParams(
   slots: Record<string, unknown>,
   slotName = 'default',
 ) {
-  return slots[`${slotName}_`];
+  return slots[`${blockName(slotName)}_`];
 }
 
 /**

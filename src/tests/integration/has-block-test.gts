@@ -30,4 +30,25 @@ module('Integration | InternalHelper | has-block', function () {
 
     assert.dom().hasText('world');
   });
+  test('<:else> and <:inverse> are one block', async function (assert) {
+    const Yielder = <template>
+      [:else][{{has-block 'else'}}][{{yield to='else'}}][:inverse][{{has-block
+          'inverse'
+        }}][{{yield to='inverse'}}]
+    </template>;
+    await render(
+      <template>
+        [<Yielder />][<Yielder><:else>Hello</:else></Yielder>][<Yielder
+        ><:inverse>Goodbye</:inverse></Yielder>]
+      </template>,
+    );
+
+    assert
+      .dom()
+      .hasText(
+        '[[:else][false][][:inverse][false][]]' +
+          '[[:else][true][Hello][:inverse][true][Hello]]' +
+          '[[:else][true][Goodbye][:inverse][true][Goodbye]]',
+      );
+  });
 });

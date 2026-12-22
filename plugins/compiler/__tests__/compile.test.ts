@@ -482,6 +482,24 @@ describe('Compiler Flags', () => {
     });
   });
 
+  describe('the else block', () => {
+    // A component's `{{else}}` block, `<:else>` and `<:inverse>` are one block.
+    test('<:else> is the slot <:inverse> fills', () => {
+      const fromElse = compile('<Foo><:else>x</:else></Foo>');
+      const fromInverse = compile('<Foo><:inverse>x</:inverse></Foo>');
+      expect(fromElse.errors).toHaveLength(0);
+      expect(fromElse.code).toEqual(fromInverse.code);
+    });
+
+    test('{{yield to="else"}} yields to the inverse slot', () => {
+      const toElse = compile('{{yield to="else"}}');
+      const toInverse = compile('{{yield to="inverse"}}');
+      expect(toElse.errors).toHaveLength(0);
+      expect(toElse.code).toEqual(toInverse.code);
+      expect(toElse.code).toContain('inverse');
+    });
+  });
+
   describe('named-block thunk marker ($_nbt)', () => {
     const compat = { flags: { IS_GLIMMER_COMPAT_MODE: true } };
 
