@@ -377,10 +377,13 @@ function resolveBindingValue(
   return { result, isReactive: false };
 }
 
-// Glimmer's ATTR_OVERRIDES (@glimmer/runtime lib/dom/props.ts): properties
-// written as attributes.
+// Glimmer's GLOBAL_ATTR_OVERRIDES and ATTR_OVERRIDES (@glimmer/runtime
+// lib/dom/props.ts): properties written as attributes, on every element
+// (`Element#prefix` is read-only; `autocorrect` is a boolean property for an
+// "on" / "off" attribute; `style` has its own path in `$prop`) and per tag.
+const GLOBAL_ATTR_OVERRIDES = new Set(['prefix', 'autocorrect']);
 const ATTR_OVERRIDES: Record<string, Record<string, true> | undefined> = {
-  INPUT: { form: true, autocorrect: true, list: true },
+  INPUT: { form: true, list: true },
   SELECT: { form: true },
   OPTION: { form: true },
   TEXTAREA: { form: true },
@@ -406,10 +409,12 @@ function styleAttributeText(value: unknown): string | null {
 
 function prefersAttribute(element: Node, key: string): boolean {
   if (!(key in element)) return true;
+  const name = key.toLowerCase();
+  if (GLOBAL_ATTR_OVERRIDES.has(name)) return true;
   const tagName = (element as Element).tagName;
   if (tagName === undefined) return false;
   const overrides = ATTR_OVERRIDES[tagName.toUpperCase()];
-  return overrides !== undefined && overrides[key.toLowerCase()] === true;
+  return overrides !== undefined && overrides[name] === true;
 }
 
 // Exported for the static-block fast path (src/core/static-block.ts), which
@@ -425,7 +430,8 @@ export function $prop(
   // element has no property for (a custom element's `some-attr`, any attribute
   // unknown to the element) is written as an attribute, never as an expando
   // property, and so is a name Glimmer's ATTR_OVERRIDES prefer as an attribute
-  // (`form` / `list` / `autocorrect`: getter-only or quirky properties).
+  // (`form` / `list` / `prefix` / `autocorrect`: getter-only or quirky
+  // properties).
   if ((EMBER_NATIVE || WITH_EMBER_INTEGRATION) && prefersAttribute(element, key)) {
     $attr(api, element as HTMLElement, key, value, destructors);
     return;

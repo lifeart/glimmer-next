@@ -1,8 +1,8 @@
 /**
  * Ember (compat and native): Glimmer's normalizeProperty for a dynamic value
  * gxt classified as a property — a name the element has no property for, and
- * the ATTR_OVERRIDES names (`form`, `list`, `autocorrect`), are written as
- * attributes. Compat assigned them as properties: `<button form={{x}}>` threw
+ * the ATTR_OVERRIDES names (`form`, `list`, and on every element `prefix` and
+ * `autocorrect`), are written as attributes. Compat assigned them as properties: `<button form={{x}}>` threw
  * (getter-only `form`), `<input list={{x}}>` did nothing and
  * `<foo-bar some-attr={{x}}>` became an expando.
  */
@@ -27,6 +27,24 @@ describe('Ember compat: normalizeProperty for dynamic properties', () => {
     await syncDom();
     expect(q('button').getAttribute('form')).toBe('form2');
     expect(q('input').getAttribute('list')).toBe('form2');
+  });
+
+  test('prefix / autocorrect are attributes on every element and update', async () => {
+    const v = cell('og: https://ogp.me/ns#');
+    const c = cell('off');
+    compat.render(
+      compileCompat(
+        '<div prefix={{this.v.value}}></div><textarea autocorrect={{this.c.value}}></textarea>',
+      ),
+      { v, c },
+    );
+    expect(q('div').getAttribute('prefix')).toBe('og: https://ogp.me/ns#');
+    expect(q('textarea').getAttribute('autocorrect')).toBe('off');
+    v.update('dc: http://purl.org/dc/terms/');
+    c.update('on');
+    await syncDom();
+    expect(q('div').getAttribute('prefix')).toBe('dc: http://purl.org/dc/terms/');
+    expect(q('textarea').getAttribute('autocorrect')).toBe('on');
   });
 
   test("an attribute unknown to a custom element is an attribute, not an expando", () => {
