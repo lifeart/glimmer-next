@@ -144,6 +144,23 @@ export type Flags = {
   // (`{{on}}` / `{{fn}}` assertion messages: "While rendering: this.foo").
   // Standalone, compat and native output are byte-identical when off.
   EMBER_ARG_LABELS: boolean;
+  // Ember template order (compat and native; a host opt-in). Compile-time
+  // only, emission-affecting, default off: Glimmer evaluates the content of a
+  // template in template order, and gxt builds a list of content (a template's
+  // top level, an element's children, a block) by calling its elements,
+  // components and blocks where the list is built, while a content mustache is
+  // a getter the list's consumer reads afterwards — `{{this.title}}<Child />`
+  // creates `Child` before it reads `this.title`. With the flag a content
+  // mustache that a later item of the same list follows which runs code when
+  // the list is built (a component, a block, `{{yield}}`, an element holding
+  // one, a helper call or a modifier) is emitted as `$_eager(() => …)`: the
+  // runtime reads it there, once, and hands the list a getter whose first read
+  // returns that value to the reading frame with the cells it read. A plain
+  // element that only reads paths is not such an item, and the children of a
+  // component-like `$_tag` (thunks a host evaluates) are left to the host.
+  // `$_eager` is auto-imported only under this flag; standalone, compat and
+  // native output are byte-identical when off.
+  EMBER_TEMPLATE_ORDER: boolean;
 };
 
 export function defaultFlags() {
@@ -171,5 +188,6 @@ export function defaultFlags() {
     EMBER_LOOSE_COMPONENTS: false,
     EMBER_WHITESPACE: false,
     EMBER_ARG_LABELS: false,
+    EMBER_TEMPLATE_ORDER: false,
   } as Flags;
 }

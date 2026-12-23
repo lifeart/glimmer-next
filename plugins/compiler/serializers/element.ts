@@ -25,7 +25,7 @@ import { escapeBindingName } from '../utils/js-utils';
 import { replaceBindingRefs } from './binding-refs';
 
 // Forward declarations - set from index.ts to avoid circular dependency
-let buildChildrenExprs: (ctx: CompilerContext, children: readonly HBSChild[], ctxName: string) => JSExpression[];
+let buildChildrenExprs: (ctx: CompilerContext, children: readonly HBSChild[], ctxName: string, rendered?: boolean) => JSExpression[];
 let nextCtxName: (ctx: CompilerContext) => string;
 
 /**
@@ -104,9 +104,6 @@ export function buildElement(
   // Build DOM properties as JSExpression
   const tagPropsExpr = buildTagProps(ctx, node.properties, attributes, node.events, hasSplatAttrs, ctxName);
 
-  // Build children as JSExpression array (proper tree - no intermediate string serialization)
-  const childExprs = buildChildrenExprs(ctx, node.children, ctxName);
-
   // In compat mode, wrap children of component-like $_tag calls in lazy arrow functions.
   // Detect Ember components: hyphenated names or PascalCase (angle-bracket).
   // Standard HTML elements (div, span, p, etc.) don't need lazy children, nor,
@@ -115,6 +112,16 @@ export function buildElement(
   const isLikelyComponent = typeof node.tag === 'string' && (
     node.tag.includes('-') || (node.tag[0] >= 'A' && node.tag[0] <= 'Z')
   ) && !(node.customElement === true && ctx.flags.WITH_EMBER_INTEGRATION === true);
+
+  // The children of a component-like tag and of a named block (`<:name>`) are
+  // a block a compat host renders when it is yielded: the host evaluates them
+  // then, so they are not read here (EMBER_TEMPLATE_ORDER, see buildChildren).
+  const isHostBlock = ctx.flags.IS_GLIMMER_COMPAT_MODE === true && typeof node.tag === 'string' &&
+    (isLikelyComponent || node.tag.startsWith(':'));
+
+  // Build children as JSExpression array (proper tree - no intermediate string serialization)
+  const childExprs = buildChildrenExprs(ctx, node.children, ctxName, !isHostBlock);
+
   const finalChildExprs = (ctx.flags.IS_GLIMMER_COMPAT_MODE && isLikelyComponent)
     ? maybeWrapComponentChildren(childExprs)
     : childExprs;

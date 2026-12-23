@@ -30,6 +30,7 @@ import {
   setControlDependencies,
 } from './control';
 import { serializeValue, buildValue, buildPathExpression } from './value';
+import { inTemplateOrder } from './template-order';
 import { B, type JSExpression } from '../builder';
 
 // ============================================================================
@@ -124,19 +125,31 @@ export function buildNode(
 
 /**
  * Build an array of children as JSExpression[].
+ *
+ * `rendered` is whether the list is rendered where it is built (a template's
+ * top level, an element's children, a block): under EMBER_TEMPLATE_ORDER its
+ * content mustaches are then read in template order (template-order.ts). The
+ * children of a component-like or named-block `$_tag` are handed to a host,
+ * which evaluates them when the block is yielded, and a `{{#let}}` block's
+ * children join the list the block is in.
  */
 export function buildChildren(
   ctx: CompilerContext,
   children: readonly HBSChild[],
-  ctxName: string
+  ctxName: string,
+  rendered = true
 ): JSExpression[] {
   if (children.length === 0) {
     return [];
   }
 
-  return children
-    .map((child) => build(ctx, child, ctxName))
-    .filter((expr): expr is JSExpression => expr !== null);
+  const built: readonly (JSExpression | null)[] = children.map((child) =>
+    build(ctx, child, ctxName)
+  );
+  const items =
+    rendered && ctx.flags.EMBER_TEMPLATE_ORDER === true ? inTemplateOrder(children, built) : built;
+
+  return items.filter((expr): expr is JSExpression => expr !== null);
 }
 
 /**

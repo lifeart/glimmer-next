@@ -171,6 +171,16 @@ export interface CompilerFlags {
    * See plugins/flags.ts.
    */
   readonly EMBER_ARG_LABELS?: boolean;
+  /**
+   * Ember template order (a host opt-in). When true, a content mustache
+   * followed, in the same list of content, by an item that runs code when the
+   * list is built (a component, a block, `{{yield}}`, an element holding one,
+   * a helper call or a modifier) emits `$_eager(() => …)`: it is read where
+   * the template has it, before that item, as Glimmer evaluates a template.
+   * Off (default) keeps compat, native and standalone output byte-identical.
+   * See plugins/flags.ts.
+   */
+  readonly EMBER_TEMPLATE_ORDER?: boolean;
 }
 
 /**
@@ -205,6 +215,7 @@ export const DEFAULT_FLAGS: CompilerFlags = Object.freeze({
   EMBER_LOOSE_COMPONENTS: false, // loose templates resolve free names by name (host opt-in)
   EMBER_WHITESPACE: false, // Glimmer's parse and whitespace text nodes (host opt-in)
   EMBER_ARG_LABELS: false, // source paths of helper / modifier arguments (host opt-in, debug)
+  EMBER_TEMPLATE_ORDER: false, // $_eager(() => …) content read in template order (host opt-in)
 });
 
 /**

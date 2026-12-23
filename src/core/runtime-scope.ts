@@ -89,6 +89,7 @@ import {
   $__cellFor,
   $_qStr,
   $_uid,
+  $_eager,
 } from './helpers/index';
 
 /**
@@ -141,6 +142,7 @@ export const GXT_RUNTIME_SYMBOLS = {
   $__cellFor,
   $_qStr,
   $_uid,
+  $_eager,
   $_itemRefKey,
   $_HTMLProvider,
   $_SVGProvider,

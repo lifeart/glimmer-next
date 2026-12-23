@@ -165,6 +165,11 @@ export const LOOSE_SYMBOLS: readonly string[] = ['$_looseAppend', LOOSE_BUILTINS
 // byte-identical).
 export const COMPAT_SYMBOLS: readonly string[] = ['$__ref'];
 
+// Ember template order (EMBER_TEMPLATE_ORDER): a content mustache read where
+// the template has it, `$_eager(() => …)`. Same rule as NATIVE_SYMBOLS
+// (imported only under the flag; flag-off output stays byte-identical).
+export const TEMPLATE_ORDER_SYMBOLS: readonly string[] = ['$_eager'];
+
 export const RECYCLE_SYMBOLS: readonly string[] = [
   SYMBOLS.EACH_RECYCLED,
   SYMBOLS.EACH_SYNC_RECYCLED,

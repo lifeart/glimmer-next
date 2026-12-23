@@ -19,6 +19,7 @@ import {
   PROPERTY_TAG_SYMBOLS,
   RECYCLE_SYMBOLS,
   SELF_SYMBOLS,
+  TEMPLATE_ORDER_SYMBOLS,
 } from './symbols';
 import type { Flags } from './flags';
 
@@ -152,6 +153,7 @@ export function nativeTemplateSymbols(flags: Partial<Flags>): string[] {
   if (flags.EMBER_PROPERTY_TAGS === true) symbols.push(...PROPERTY_TAG_SYMBOLS);
   if (flags.EMBER_SELF === true) symbols.push(...SELF_SYMBOLS);
   if (flags.EMBER_LOOSE_COMPONENTS === true) symbols.push(...LOOSE_SYMBOLS);
+  if (flags.EMBER_TEMPLATE_ORDER === true) symbols.push(...TEMPLATE_ORDER_SYMBOLS);
   return Array.from(new Set(symbols));
 }
 

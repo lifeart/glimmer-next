@@ -103,7 +103,7 @@ import type { AstTransform, CompileOptions, CompileResult, HBSChild, SourceMapV3
 import { createContext, initializeVisitors, setSerializeChildFunction, type CompilerContext } from './context';
 import { visit, visitChildren, setSourceForRanges } from './visitors';
 import { usesGlimmerText } from './visitors/text';
-import { serialize, build, B, serializeJS } from './serializers';
+import { serialize, buildChildren, B, serializeJS } from './serializers';
 import { generateSourceMap, appendInlineSourceMap } from './sourcemap';
 import { enrichError, lineColumnToOffset, determineErrorCode, type ParseError } from './errors';
 
@@ -456,9 +456,7 @@ function serializeTemplate(
   ctx.emitter.pushScope({ start: 0, end: ctx.source.length }, 'Template');
 
   // Build JSExpression tree from all children
-  const childExprs = children
-    .map((child) => build(ctx, child, 'this'))
-    .filter((expr): expr is NonNullable<typeof expr> => expr !== null);
+  const childExprs = buildChildren(ctx, children, 'this');
 
   // Create array expression with all children (use formattedArray for formatted output)
   const arrayExpr = fmt.options.enabled

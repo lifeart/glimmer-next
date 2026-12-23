@@ -44,6 +44,11 @@ export const SYMBOLS = {
   // yielded value (src/core/dom.ts `$__bpv`, serializers/element.ts
   // buildSlots).
   BLOCK_PARAM_VALUE: '$__bpv',
+  // Ember template order (EMBER_TEMPLATE_ORDER): a content mustache read where
+  // the template has it, `$_eager(() => …)` (serializers/template-order.ts,
+  // src/core/helpers/eager.ts). It reads its getter when called → absent from
+  // PURE_FUNCTIONS below.
+  EAGER: '$_eager',
   // The key of a list keyed by position in a standalone template:
   // `$_itemRefKey("@index")` installs the item reference follow runtime
   // (src/core/item-references.ts, imported from '@lifeart/gxt/item-references').
