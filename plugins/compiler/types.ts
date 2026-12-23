@@ -919,8 +919,25 @@ export type ElementNamespace = 'html' | 'svg' | 'mathml';
  * Context for element processing.
  */
 export interface ElementContext {
+  /** The namespace elements are created in (the namespace provider in effect). */
   readonly namespace: ElementNamespace;
   readonly parentNamespace: ElementNamespace;
+  /**
+   * The enclosing element, when it is an SVG or MathML element of the same
+   * template: it decides which of its children leave its namespace.
+   */
+  readonly foreignParent?: ForeignParent | undefined;
+}
+
+/**
+ * An SVG or MathML element, as the parent of the elements in it.
+ */
+export interface ForeignParent {
+  readonly namespace: 'svg' | 'mathml';
+  /** The tag name, lowercased. */
+  readonly name: string;
+  /** `<annotation-xml>` with an HTML `encoding`. */
+  readonly htmlEncoding: boolean;
 }
 
 // ============================================================================

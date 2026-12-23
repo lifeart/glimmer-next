@@ -3502,7 +3502,7 @@ describe('PURE Annotations', () => {
 
 describe('Regression: tagRange for wrapped elements', () => {
   test('svg element tagRange covers only the tag name in source', () => {
-    // SVG elements are internally wrapped as __wrapped_svg__ but source has 'svg'
+    // The svg element is inside a namespace provider, which has no tag in source
     const template = '<svg><rect /></svg>';
     const result = compile(template);
 

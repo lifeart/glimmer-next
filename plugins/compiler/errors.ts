@@ -36,6 +36,7 @@ export const ERROR_HINTS: Readonly<Record<string, string>> = {
   'E014': 'Lexical error. Unrecognized text or character.',
   'E015': 'Invalid block parameters syntax. Check for proper pipe definitions like `as |item|`.',
   'E016': 'Invalid end tag. Closing tags must not have attributes.',
+  'E017': 'HTML elements go inside <foreignObject> in SVG, or inside a text element such as <mtext> in MathML.',
 };
 
 /**
