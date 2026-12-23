@@ -1303,26 +1303,40 @@ export function processTemplate(
             const templateFunctionNames = getTemplateFunctionNames(path);
             templateFunctionNames.add('template');
             path.node.source.value = MAIN_IMPORT;
-            path.node.specifiers.forEach((specifier: any) => {
+            // Every name imported from the template compiler becomes the one
+            // `hbs` import of the module: a second one (a `<template>` tag's
+            // own import beside the module's `template as …`, or `hbs`
+            // imported by the module itself) would declare `hbs` twice.
+            const state = path.state as { hbsImported?: boolean };
+            let hbsDeclared =
+              state.hbsImported === true || path.scope.getProgramParent().hasOwnBinding('hbs');
+            path.node.specifiers = path.node.specifiers.filter((specifier: any) => {
               if (specifier.type === 'ImportSpecifier') {
                 const importedName = specifier.imported.type === 'Identifier' ? specifier.imported.name : undefined;
                 if (importedName === 'template') {
                   templateFunctionNames.add(specifier.local.name);
                 }
-                specifier.local.name = 'hbs';
                 specifier.imported.name = 'hbs';
-              } else {
-                specifier.local.name = 'hbs';
               }
+              specifier.local.name = 'hbs';
+              if (hbsDeclared) return false;
+              hbsDeclared = true;
+              return true;
             });
+            state.hbsImported = true;
+            if (path.node.specifiers.length === 0) path.remove();
           }
         },
         Program(path: Babel.NodePath<Babel.types.Program>, context: TemplateTransformContext) {
           context.importHintState = createImportHintState();
           context.classHintStack = [];
           context.typeRegistry = buildTypeRegistry(path.node);
-          const state = (path.state ??= {}) as { templateFunctionNames?: Set<string> };
+          const state = (path.state ??= {}) as {
+            templateFunctionNames?: Set<string>;
+            hbsImported?: boolean;
+          };
           state.templateFunctionNames = new Set<string>();
+          state.hbsImported = false;
           // Collect already-imported names to avoid duplicate declarations
           const existingImports = new Set<string>();
           for (const node of path.node.body) {
