@@ -17,6 +17,7 @@ import {
   $_c,
   $_args,
   $_edp,
+  $_hasBlockParams,
 } from './dom';
 import { createDOMFixture, type DOMFixture } from './__test-utils__';
 import { cell } from './reactive';
@@ -1952,6 +1953,28 @@ describe('Runtime Compiler Integration', () => {
       render(WithoutParams);
       expect(fixture.container.querySelector('.no-params')?.textContent).toBe('none');
       expect(fixture.container.querySelector('.with-params')).toBeNull();
+    });
+
+    test('(has-block-params) is false when no block is provided', () => {
+      // An invocation without the block has no `default_` mark in its slots:
+      // the condition was `undefined`, which `$_if` took for a cell and read.
+      class Inner extends Component {
+        [$template] = template(
+          `{{#if (has-block-params)}}<span class="with-params">params</span>{{else}}<span class="no-params">none</span>{{/if}}`,
+        );
+      }
+      class WithoutBlock extends Component {
+        [$template] = template('<Inner />', {
+          scope: { Inner },
+        });
+      }
+
+      render(WithoutBlock);
+      expect(fixture.container.querySelector('.no-params')?.textContent).toBe('none');
+      expect(fixture.container.querySelector('.with-params')).toBeNull();
+      expect($_hasBlockParams({})).toBe(false);
+      expect($_hasBlockParams({ default: () => [], default_: false })).toBe(false);
+      expect($_hasBlockParams({ default: () => [], default_: true })).toBe(true);
     });
   });
 

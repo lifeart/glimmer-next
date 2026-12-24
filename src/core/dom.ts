@@ -377,10 +377,13 @@ function resolveBindingValue(
   return { result, isReactive: false };
 }
 
-// Glimmer's ATTR_OVERRIDES (@glimmer/runtime lib/dom/props.ts): properties
-// written as attributes.
+// Glimmer's GLOBAL_ATTR_OVERRIDES and ATTR_OVERRIDES (@glimmer/runtime
+// lib/dom/props.ts): properties written as attributes, on every element
+// (`Element#prefix` is read-only; `autocorrect` is a boolean property for an
+// "on" / "off" attribute; `style` has its own path in `$prop`) and per tag.
+const GLOBAL_ATTR_OVERRIDES = new Set(['prefix', 'autocorrect']);
 const ATTR_OVERRIDES: Record<string, Record<string, true> | undefined> = {
-  INPUT: { form: true, autocorrect: true, list: true },
+  INPUT: { form: true, list: true },
   SELECT: { form: true },
   OPTION: { form: true },
   TEXTAREA: { form: true },
@@ -406,10 +409,12 @@ function styleAttributeText(value: unknown): string | null {
 
 function prefersAttribute(element: Node, key: string): boolean {
   if (!(key in element)) return true;
+  const name = key.toLowerCase();
+  if (GLOBAL_ATTR_OVERRIDES.has(name)) return true;
   const tagName = (element as Element).tagName;
   if (tagName === undefined) return false;
   const overrides = ATTR_OVERRIDES[tagName.toUpperCase()];
-  return overrides !== undefined && overrides[key.toLowerCase()] === true;
+  return overrides !== undefined && overrides[name] === true;
 }
 
 // Exported for the static-block fast path (src/core/static-block.ts), which
@@ -425,7 +430,8 @@ export function $prop(
   // element has no property for (a custom element's `some-attr`, any attribute
   // unknown to the element) is written as an attribute, never as an expando
   // property, and so is a name Glimmer's ATTR_OVERRIDES prefer as an attribute
-  // (`form` / `list` / `autocorrect`: getter-only or quirky properties).
+  // (`form` / `list` / `prefix` / `autocorrect`: getter-only or quirky
+  // properties).
   if ((EMBER_NATIVE || WITH_EMBER_INTEGRATION) && prefersAttribute(element, key)) {
     $attr(api, element as HTMLElement, key, value, destructors);
     return;
@@ -884,15 +890,27 @@ export function setNodeCounter(n: number): void {
   NODE_COUNTER = n;
 }
 
-export function $_hasBlock(slots: Record<string, unknown>, name = 'default') {
-  return name in slots && slots[name] !== undefined;
+// A component's `{{else}}` block, `<:else>` and `<:inverse>` are one block,
+// which the compiler names `inverse` (as Glimmer, which names it `else`, takes
+// either name): `(has-block "else")` looks it up too.
+function blockName(name: string) {
+  return name === 'else' ? 'inverse' : name;
 }
 
+export function $_hasBlock(slots: Record<string, unknown>, name = 'default') {
+  const slot = blockName(name);
+  return slot in slots && slots[slot] !== undefined;
+}
+
+// Whether the block is given with block params: the compiler marks a block
+// (`name_: true | false`), and an invocation without the block has no mark,
+// which is `false` too — `{{#if (has-block-params)}}` takes the value as its
+// condition.
 export function $_hasBlockParams(
   slots: Record<string, unknown>,
   slotName = 'default',
 ) {
-  return slots[`${slotName}_`];
+  return slots[`${blockName(slotName)}_`] === true;
 }
 
 /**

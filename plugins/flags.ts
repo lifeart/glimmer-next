@@ -144,6 +144,49 @@ export type Flags = {
   // (`{{on}}` / `{{fn}}` assertion messages: "While rendering: this.foo").
   // Standalone, compat and native output are byte-identical when off.
   EMBER_ARG_LABELS: boolean;
+  // Ember template order (compat and native; a host opt-in). Compile-time
+  // only, emission-affecting, default off: Glimmer evaluates the content of a
+  // template in template order, and gxt builds a list of content (a template's
+  // top level, an element's children, a block) by calling its elements,
+  // components and blocks where the list is built, while a content mustache is
+  // a getter the list's consumer reads afterwards — `{{this.title}}<Child />`
+  // creates `Child` before it reads `this.title`. With the flag a content
+  // mustache that a later item of the same list follows which runs code when
+  // the list is built (a component, a block, `{{yield}}`, an element holding
+  // one, a helper call or a modifier) is emitted as `$_eager(() => …)`: the
+  // runtime reads it there, once, and hands the list a getter whose first read
+  // returns that value to the reading frame with the cells it read. A plain
+  // element that only reads paths is not such an item, and the children of a
+  // component-like `$_tag` (thunks a host evaluates) are left to the host.
+  // `$_eager` is auto-imported only under this flag; standalone, compat and
+  // native output are byte-identical when off.
+  EMBER_TEMPLATE_ORDER: boolean;
+  // Ember `{{#each-in}}` keyword (the Ember compat build; EMBER_NATIVE implies
+  // it). Compile-time only, emission-affecting, default off:
+  // `{{#each-in obj key=K as |key value|}}…{{else}}…{{/each-in}}` is an `each`
+  // over `$__eachIn(obj, K)` — the object's entries, from the host's
+  // `eachInEntries` hook when one is registered — keyed by the row keys
+  // `$__eachIn` gives them (`$_itemRefKey("@each-in")`), each row reading its
+  // key and value through the reference to its entry. Without the flag a
+  // hyphenated block is a component invoked by name in compat mode
+  // (`{{#each-in}}` → `EachIn`), which a strict template has no value for.
+  // `$__eachIn` is auto-imported only under this flag (or EMBER_NATIVE);
+  // standalone and compat output are byte-identical when off.
+  EMBER_EACH_IN: boolean;
+  // Ember template-function brand (the Ember compat build; EMBER_NATIVE
+  // implies it). Compile-time only, emission-affecting, default off: a
+  // template-only template (`const X = <template>…</template>`,
+  // `export default <template>…</template>`, the template maker of a
+  // build-time `precompileTemplate(…)`) is wrapped in `$_tpl(...)`, the brand
+  // `isTemplateFn` reads. A template-only template is a plain function, which
+  // a host cannot tell from a function that is a helper: with the brand the
+  // value of a content mustache (`{{this.Icon}}`) that is such a template
+  // renders as a component (the content binding's `CONTENT_COMPONENT`), where
+  // an unbranded one is called as a plain function, without a render context.
+  // Class-body templates are carried by their class and stay unbranded.
+  // `$_tpl` is auto-imported only under this flag (or EMBER_NATIVE);
+  // standalone and compat output are byte-identical when off.
+  EMBER_TEMPLATE_BRAND: boolean;
 };
 
 export function defaultFlags() {
@@ -171,5 +214,8 @@ export function defaultFlags() {
     EMBER_LOOSE_COMPONENTS: false,
     EMBER_WHITESPACE: false,
     EMBER_ARG_LABELS: false,
+    EMBER_TEMPLATE_ORDER: false,
+    EMBER_EACH_IN: false,
+    EMBER_TEMPLATE_BRAND: false,
   } as Flags;
 }

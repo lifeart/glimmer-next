@@ -9,6 +9,7 @@ import type { CompilerContext, VisitFn } from '../context';
 import type { SerializedValue, HBSControlExpression, HBSNode, SourceRange } from '../types';
 import { literal, path, helper, getter, raw, isSerializedValue } from '../types';
 import { getNodeRange, resolvePath, serializeValueToString, getPathPartRanges, getPathExpressionString, hasRealBinding } from './utils';
+import { blockSlotName } from '../utils/js-utils';
 import { INTERNAL_HELPERS } from '../serializers/symbols';
 import { addError, addWarning } from '../context';
 import { isLooseAppend, looseFreePathError } from './loose';
@@ -376,7 +377,7 @@ function createYieldExpression(
   const toPair = node.hash.pairs.find((p) => p.key === 'to');
   if (toPair) {
     if (toPair.value.type === 'StringLiteral') {
-      slotName = toPair.value.value;
+      slotName = blockSlotName(toPair.value.value);
     } else {
       const result = getVisit(ctx)(ctx, toPair.value, false);
       if (result !== null && isSerializedValue(result)) {

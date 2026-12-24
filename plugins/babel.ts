@@ -892,6 +892,31 @@ function scopeObjectOf(
 }
 
 /**
+ * The template of a `template()` call (`@ember/template-compiler`) as the
+ * quasi of the `hbs` tagged template it becomes. A `<template>` tag gives a
+ * template literal; a call written out can pass a string literal, as in
+ * `template('{{#each}}{{/each}}', { scope: () => ({ each }) })`. Its raw text
+ * escapes what a template literal's raw text must (`\\`, `` ` ``, `${`), as
+ * content-tag does for a `<template>` tag.
+ */
+function templateCallQuasi(
+  t: typeof Babel.types,
+  path: Babel.NodePath<Babel.types.CallExpression>,
+): Babel.types.TemplateLiteral {
+  const source = path.node.arguments[0];
+  if (source?.type === 'TemplateLiteral') {
+    return source;
+  }
+  if (source?.type === 'StringLiteral') {
+    const raw = source.value.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
+    return t.templateLiteral([t.templateElement({ raw, cooked: source.value }, true)], []);
+  }
+  throw path.buildCodeFrameError(
+    'template() takes its template as a string literal or a template literal',
+  );
+}
+
+/**
  * G10: read a `precompileTemplate(template, options)` call statically —
  * the template string, the `strictMode` option (default `false`, Ember's
  * default) and the keys of the `scope: () => ({…})` option. `null` when any of
@@ -1251,7 +1276,7 @@ export function processTemplate(
                 path.replaceWith(
                   t.taggedTemplateExpression(
                     t.identifier('hbs'),
-                    path.node.arguments[0] as Babel.types.TemplateLiteral,
+                    templateCallQuasi(t, path),
                   ),
                 );
               } else if (path.node.callee.name === 'formula') {
@@ -1278,26 +1303,40 @@ export function processTemplate(
             const templateFunctionNames = getTemplateFunctionNames(path);
             templateFunctionNames.add('template');
             path.node.source.value = MAIN_IMPORT;
-            path.node.specifiers.forEach((specifier: any) => {
+            // Every name imported from the template compiler becomes the one
+            // `hbs` import of the module: a second one (a `<template>` tag's
+            // own import beside the module's `template as …`, or `hbs`
+            // imported by the module itself) would declare `hbs` twice.
+            const state = path.state as { hbsImported?: boolean };
+            let hbsDeclared =
+              state.hbsImported === true || path.scope.getProgramParent().hasOwnBinding('hbs');
+            path.node.specifiers = path.node.specifiers.filter((specifier: any) => {
               if (specifier.type === 'ImportSpecifier') {
                 const importedName = specifier.imported.type === 'Identifier' ? specifier.imported.name : undefined;
                 if (importedName === 'template') {
                   templateFunctionNames.add(specifier.local.name);
                 }
-                specifier.local.name = 'hbs';
                 specifier.imported.name = 'hbs';
-              } else {
-                specifier.local.name = 'hbs';
               }
+              specifier.local.name = 'hbs';
+              if (hbsDeclared) return false;
+              hbsDeclared = true;
+              return true;
             });
+            state.hbsImported = true;
+            if (path.node.specifiers.length === 0) path.remove();
           }
         },
         Program(path: Babel.NodePath<Babel.types.Program>, context: TemplateTransformContext) {
           context.importHintState = createImportHintState();
           context.classHintStack = [];
           context.typeRegistry = buildTypeRegistry(path.node);
-          const state = (path.state ??= {}) as { templateFunctionNames?: Set<string> };
+          const state = (path.state ??= {}) as {
+            templateFunctionNames?: Set<string>;
+            hbsImported?: boolean;
+          };
           state.templateFunctionNames = new Set<string>();
+          state.hbsImported = false;
           // Collect already-imported names to avoid duplicate declarations
           const existingImports = new Set<string>();
           for (const node of path.node.body) {

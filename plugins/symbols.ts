@@ -140,6 +140,18 @@ export const ITEM_REFS_SYMBOLS: readonly string[] = ['$_itemRefKey'];
 // MAIN_IMPORT only when the flag is on.
 export const NATIVE_SYMBOLS: readonly string[] = ['$_tpl', '$__tag', '$__eachIn', '$_trustAttr'];
 
+// Ember `{{#each-in}}` keyword outside the native layer (EMBER_EACH_IN): the
+// iteration source `$__eachIn` (also a NATIVE_SYMBOLS member). Same rule as
+// NATIVE_SYMBOLS (imported only under the flag; flag-off output stays
+// byte-identical).
+export const EACH_IN_SYMBOLS: readonly string[] = ['$__eachIn'];
+
+// Ember template-function brand outside the native layer
+// (EMBER_TEMPLATE_BRAND): `$_tpl` (also a NATIVE_SYMBOLS member). Same rule as
+// NATIVE_SYMBOLS (imported only under the flag; flag-off output stays
+// byte-identical).
+export const TEMPLATE_BRAND_SYMBOLS: readonly string[] = ['$_tpl'];
+
 // Ember `{{outlet}}` keyword (EMBER_OUTLET compile flag, G3). Same rule as
 // NATIVE_SYMBOLS: outside the always-on barrel import (flag-off output stays
 // byte-identical); the module assembler imports it only under the flag.
@@ -164,6 +176,11 @@ export const LOOSE_SYMBOLS: readonly string[] = ['$_looseAppend', LOOSE_BUILTINS
 // as NATIVE_SYMBOLS (imported only under the flags; flag-off output stays
 // byte-identical).
 export const COMPAT_SYMBOLS: readonly string[] = ['$__ref'];
+
+// Ember template order (EMBER_TEMPLATE_ORDER): a content mustache read where
+// the template has it, `$_eager(() => …)`. Same rule as NATIVE_SYMBOLS
+// (imported only under the flag; flag-off output stays byte-identical).
+export const TEMPLATE_ORDER_SYMBOLS: readonly string[] = ['$_eager'];
 
 export const RECYCLE_SYMBOLS: readonly string[] = [
   SYMBOLS.EACH_RECYCLED,

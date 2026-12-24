@@ -244,6 +244,33 @@ describe('Transform Function', () => {
       }
     });
 
+    test('a template() call with a string literal compiles as with a template literal', () => {
+      const withLiteral = `
+        import { template as compileTimeTemplate } from '@ember/template-compiler';
+        let each = 1;
+        export const Bar = compileTimeTemplate(\`{{#each}}{{/each}}\`, { scope: () => ({ each }) });
+      `;
+      const withString = withLiteral.replace('`{{#each}}{{/each}}`', "'{{#each}}{{/each}}'");
+      expect(withString).not.toEqual(withLiteral);
+      const fromLiteral = transform(withLiteral, 'literal.gjs', 'development', false, syncFlags) as TransformResult;
+      const fromString = transform(withString, 'literal.gjs', 'development', false, syncFlags) as TransformResult;
+      expect(fromString.code).toEqual(fromLiteral.code);
+    });
+
+    test('two imports from the template compiler declare hbs once', () => {
+      // A `<template>` tag's own import beside the module's.
+      const source = `
+        import { template as template_abc } from '@ember/template-compiler';
+        import { template as compileTimeTemplate } from '@ember/template-compiler';
+        export const Foo = template_abc(\`<div>foo</div>\`);
+        export const Bar = compileTimeTemplate('<div>bar</div>');
+      `;
+      const result = transform(source, 'two-imports.gjs', 'development', false, syncFlags) as TransformResult;
+      expect(result.code.match(/import \{[^}]*\bhbs\b/g)).toHaveLength(1);
+      expect(result.code).not.toContain('template_abc');
+      expect(result.code).not.toContain('compileTimeTemplate');
+    });
+
     test('babel plugin state does not leak between files', () => {
       const sourceWithAlias = `
         import { template as template_foo } from '@ember/template-compiler';

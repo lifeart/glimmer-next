@@ -171,6 +171,23 @@ export interface CompilerFlags {
    * See plugins/flags.ts.
    */
   readonly EMBER_ARG_LABELS?: boolean;
+  /**
+   * Ember template order (a host opt-in). When true, a content mustache
+   * followed, in the same list of content, by an item that runs code when the
+   * list is built (a component, a block, `{{yield}}`, an element holding one,
+   * a helper call or a modifier) emits `$_eager(() => …)`: it is read where
+   * the template has it, before that item, as Glimmer evaluates a template.
+   * Off (default) keeps compat, native and standalone output byte-identical.
+   * See plugins/flags.ts.
+   */
+  readonly EMBER_TEMPLATE_ORDER?: boolean;
+  /**
+   * Ember `{{#each-in}}` keyword (a host opt-in; EMBER_NATIVE implies it). When
+   * true, `{{#each-in obj key=K as |key value|}}` is an `each` over
+   * `$__eachIn(obj, K)` keyed by the row keys of its entries. Off (default)
+   * keeps compat and standalone output byte-identical. See plugins/flags.ts.
+   */
+  readonly EMBER_EACH_IN?: boolean;
 }
 
 /**
@@ -205,6 +222,8 @@ export const DEFAULT_FLAGS: CompilerFlags = Object.freeze({
   EMBER_LOOSE_COMPONENTS: false, // loose templates resolve free names by name (host opt-in)
   EMBER_WHITESPACE: false, // Glimmer's parse and whitespace text nodes (host opt-in)
   EMBER_ARG_LABELS: false, // source paths of helper / modifier arguments (host opt-in, debug)
+  EMBER_TEMPLATE_ORDER: false, // $_eager(() => …) content read in template order (host opt-in)
+  EMBER_EACH_IN: false, // {{#each-in}} -> each over $__eachIn(obj, key) (host opt-in)
 });
 
 /**
@@ -919,8 +938,25 @@ export type ElementNamespace = 'html' | 'svg' | 'mathml';
  * Context for element processing.
  */
 export interface ElementContext {
+  /** The namespace elements are created in (the namespace provider in effect). */
   readonly namespace: ElementNamespace;
   readonly parentNamespace: ElementNamespace;
+  /**
+   * The enclosing element, when it is an SVG or MathML element of the same
+   * template: it decides which of its children leave its namespace.
+   */
+  readonly foreignParent?: ForeignParent | undefined;
+}
+
+/**
+ * An SVG or MathML element, as the parent of the elements in it.
+ */
+export interface ForeignParent {
+  readonly namespace: 'svg' | 'mathml';
+  /** The tag name, lowercased. */
+  readonly name: string;
+  /** `<annotation-xml>` with an HTML `encoding`. */
+  readonly htmlEncoding: boolean;
 }
 
 // ============================================================================

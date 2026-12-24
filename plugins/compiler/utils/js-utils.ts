@@ -84,3 +84,13 @@ export function escapeBindingName(name: string): string {
   }
   return escapeReservedBindingName(name);
 }
+
+/**
+ * The slot name of a block. A component's `{{else}}` block, `<:else>` and
+ * `<:inverse>` are one block (Glimmer takes either name for it): the compiler
+ * names it `inverse`, as it names a curly invocation's `{{else}}` block, so
+ * `{{yield to="else"}}` and `<:else>` reach the same slot as `inverse`.
+ */
+export function blockSlotName(name: string): string {
+  return name === 'else' ? 'inverse' : name;
+}

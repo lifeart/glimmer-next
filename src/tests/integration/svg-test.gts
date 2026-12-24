@@ -60,4 +60,22 @@ module('Integration | Interal | svg', function () {
       '<input> tag has html namespace',
     );
   });
+
+  test('only <foreignObject>, <desc> and <title> have HTML children', async function (assert) {
+    await render(
+      <template>
+        <svg>
+          <desc><p id='note'>A chart</p></desc>
+          <g><math id='in-group'></math></g>
+        </svg>
+      </template>,
+    );
+    assert.equal(find('desc').namespaceURI, NS_SVG, '<desc> is SVG');
+    assert.equal(find('#note').namespaceURI, NS_HTML, '<p> in <desc> is HTML');
+    assert.equal(
+      find('#in-group').namespaceURI,
+      NS_SVG,
+      '<math> in another SVG element is SVG',
+    );
+  });
 });

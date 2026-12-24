@@ -42,7 +42,7 @@ const POSITIONAL_KEY = '@index';
 const EACH_IN_KEY = '@each-in';
 
 // Forward declarations - set from index.ts to avoid circular dependency
-let buildChildrenExprs: (ctx: CompilerContext, children: readonly HBSChild[], ctxName: string) => JSExpression[];
+let buildChildrenExprs: (ctx: CompilerContext, children: readonly HBSChild[], ctxName: string, rendered?: boolean) => JSExpression[];
 let nextCtxName: (ctx: CompilerContext) => string;
 
 /**
@@ -1039,8 +1039,10 @@ function buildLet(
     );
   });
 
-  // Build children as JSExpressions
-  const childExprs = buildChildrenExprs(ctx, control.children, ctxName);
+  // Build children as JSExpressions. They join the list the block is in,
+  // which reads them in template order (EMBER_TEMPLATE_ORDER) when it is
+  // rendered where it is built.
+  const childExprs = buildChildrenExprs(ctx, control.children, ctxName, false);
 
   // Exit let scope, restoring outer bindings.
   ctx.scopeTracker.exitScope();

@@ -8,6 +8,9 @@ import type { ASTv1 } from '@glimmer/syntax';
 import type { CompilerContext, VisitFn } from '../context';
 import type {
   HBSNode,
+  ElementContext,
+  ElementNamespace,
+  ForeignParent,
   AttributeTuple,
   PropertyTuple,
   EventTuple,
@@ -17,9 +20,10 @@ import type {
 } from '../types';
 import { literal, helper, getter, isSerializedValue, runtimeTag } from '../types';
 import { getNodeRange, serializeValueToString, getAttributeNameRange, getPathExpressionString, getElementBlockParamRanges, hasRealBinding } from './utils';
-import { withElementContext, addWarning, isArgComponentTag } from '../context';
+import { withElementContext, addError, addWarning, isArgComponentTag } from '../context';
 import { looseComponentTagName } from './loose';
 import { SYMBOLS, INTERNAL_HELPERS } from '../serializers/symbols';
+import { blockSlotName } from '../utils/js-utils';
 
 /**
  * Get the visit function from context.
@@ -210,7 +214,8 @@ export function visitElement(
   node: ASTv1.ElementNode
 ): HBSNode {
   const range = getNodeRange(node);
-  let actualTag = node.tag;
+  // A named block: `<:else>` fills the slot `<:inverse>` names.
+  let actualTag = node.tag.startsWith(':') ? `:${blockSlotName(node.tag.slice(1))}` : node.tag;
 
   // Glimmer: a lowercase tag with a dash (`<x-foo>`) is a custom element, never
   // a component, even when a component of that name exists (its own template
@@ -287,22 +292,19 @@ export function visitElement(
     actualTag = ctx.customizeComponentName(actualTag);
   }
 
-  // Handle namespace wrappers (math, svg)
-  if (node.tag === 'math' || node.tag === 'svg') {
-    return visitNamespacedElement(ctx, node, range);
-  }
-
-  // Handle foreignObject (HTML inside SVG)
-  if (node.tag === 'foreignObject') {
-    return visitForeignObject(ctx, node, range);
-  }
-
-  // Restore original tag names for wrapped elements
-  if (node.tag === '__wrapped_math__') {
-    actualTag = 'math';
-  } else if (node.tag === '__wrapped_svg__') {
-    actualTag = 'svg';
-  }
+  // A plain element gets its namespace here. A component, a named block or a
+  // by-name invocation has none, and where it renders its blocks is not known:
+  // their elements are placed as the first elements of a template are.
+  const outerContext = ctx.elementContext;
+  const place =
+    looseName === null && !isComponentName(actualTag) && !ctx.scopeTracker.hasBinding(actualTag)
+      ? placeElement(ctx, actualTag, node, range)
+      : null;
+  if (place !== null) actualTag = place.tag;
+  const childContext: ElementContext =
+    place !== null
+      ? place.children
+      : { namespace: outerContext.namespace, parentNamespace: outerContext.parentNamespace };
 
   // In Ember compat mode, transform onclick={{expr}} attributes to {{on "click" expr}} modifiers.
   if (ctx.flags.IS_GLIMMER_COMPAT_MODE) {
@@ -323,7 +325,9 @@ export function visitElement(
   }
 
   // Visit children
-  const children = getVisitChildren(ctx)(ctx, node.children);
+  const children = withElementContext(ctx, childContext, () =>
+    getVisitChildren(ctx)(ctx, node.children)
+  );
 
   // Exit scope, restoring outer bindings.
   ctx.scopeTracker.exitScope();
@@ -374,178 +378,161 @@ export function visitElement(
     attributes,
     properties,
     events,
-    children: optimizedChildren,
+    // Text has no namespace: only content that can create elements needs the
+    // HTML provider.
+    children:
+      place !== null && place.htmlChildren && optimizedChildren.some((c) => typeof c !== 'string')
+        ? [namespaceProvider('html', optimizedChildren)]
+        : optimizedChildren,
     sourceRange: range,
     tagRange,
   };
 
-  return hbsNode;
+  return place !== null && place.namespace !== outerContext.namespace
+    ? namespaceProvider(place.namespace, [hbsNode], range)
+    : hbsNode;
+}
+
+// ---------------------------------------------------------------------------
+// Foreign content (SVG and MathML)
+//
+// The namespace of an element follows the HTML parser's tree construction
+// dispatcher, so that a template gives an element the namespace the browser
+// gives it when it parses the same markup (server-rendered HTML included).
+// https://html.spec.whatwg.org/multipage/parsing.html#tree-construction-dispatcher
+// ---------------------------------------------------------------------------
+
+// https://html.spec.whatwg.org/multipage/parsing.html#html-integration-point
+// (The parser lowercases tag names: `<foreignobject>` is one too.)
+const SVG_INTEGRATION_POINTS = new Set(['foreignobject', 'desc', 'title']);
+
+// https://html.spec.whatwg.org/multipage/parsing.html#mathml-text-integration-point
+const MATHML_TEXT_INTEGRATION_POINTS = new Set(['mi', 'mo', 'mn', 'ms', 'mtext']);
+
+// The start tags that end foreign content in the parser: none of them can be
+// a child of an SVG or MathML element.
+// https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inforeign
+const BREAKOUT_TAGS = new Set([
+  'b', 'big', 'blockquote', 'body', 'br', 'center', 'code', 'dd', 'div', 'dl',
+  'dt', 'em', 'embed', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'hr', 'i',
+  'img', 'li', 'listing', 'main', 'menu', 'meta', 'nobr', 'ol', 'p', 'pre',
+  'ruby', 's', 'small', 'span', 'strong', 'strike', 'sub', 'sup', 'table',
+  'tt', 'u', 'ul', 'var',
+]);
+
+const NAMESPACE_PROVIDERS = {
+  html: SYMBOLS.HTML_NAMESPACE,
+  svg: SYMBOLS.SVG_NAMESPACE,
+  mathml: SYMBOLS.MATH_NAMESPACE,
+} as const;
+
+/**
+ * Whether the child element `name` (lowercased) of the SVG or MathML element
+ * `parent` stays in the parent's namespace. `''` asks for the parent's other
+ * content (what a mustache, a block or a component renders in it).
+ */
+function staysForeign(parent: ForeignParent, name: string): boolean {
+  if (parent.namespace === 'svg') {
+    return !SVG_INTEGRATION_POINTS.has(parent.name);
+  }
+  if (MATHML_TEXT_INTEGRATION_POINTS.has(parent.name)) {
+    return name === 'mglyph' || name === 'malignmark';
+  }
+  if (parent.name === 'annotation-xml') {
+    return name !== 'svg' && !parent.htmlEncoding;
+  }
+  return true;
 }
 
 /**
- * Handle math/svg elements with namespace context.
- * Wraps the element in a namespace provider component.
+ * `<annotation-xml encoding="text/html">` (or `application/xhtml+xml`). Only
+ * a static value is known here: with a dynamic one the children are MathML.
  */
-function visitNamespacedElement(
+function hasHtmlEncoding(node: ASTv1.ElementNode): boolean {
+  const value = node.attributes.find((attr) => attr.name === 'encoding')?.value;
+  if (value?.type !== 'TextNode') return false;
+  const encoding = value.chars.toLowerCase();
+  return encoding === 'text/html' || encoding === 'application/xhtml+xml';
+}
+
+interface ElementPlace {
+  /** The tag to create: lowercased where the parser lowercases it. */
+  readonly tag: string;
+  readonly namespace: ElementNamespace;
+  /** The context of the element's children. */
+  readonly children: ElementContext;
+  /** Whether the children render in the HTML namespace, unlike the element. */
+  readonly htmlChildren: boolean;
+}
+
+/**
+ * The namespace of the element `tag` in the current element context, and the
+ * context its children are in.
+ */
+function placeElement(
   ctx: CompilerContext,
+  tag: string,
   node: ASTv1.ElementNode,
   range?: SourceRange
-): HBSNode {
-  const namespace = node.tag === 'math' ? 'mathml' : 'svg';
-  const providerTag = node.tag === 'math'
-    ? runtimeTag(SYMBOLS.MATH_NAMESPACE)
-    : runtimeTag(SYMBOLS.SVG_NAMESPACE);
+): ElementPlace {
+  const outer = ctx.elementContext;
+  let namespace: ElementNamespace;
 
-  return withElementContext(
-    ctx,
-    { namespace, parentNamespace: ctx.elementContext.namespace },
-    () => {
-      // Process the actual element within the namespace context
-      const clonedNode = { ...node, tag: `__wrapped_${node.tag}__` };
-      const innerElement = visitElementInner(ctx, clonedNode as ASTv1.ElementNode, range);
-
-      // Return wrapper node that contains the namespace provider
-      // The provider is a component that sets up the namespace context
-      return {
-        _nodeType: 'element',
-        tag: providerTag,
-        selfClosing: false,
-        blockParams: [],
-        hasStableChild: true,
-        attributes: [],
-        properties: [],
-        events: [],
-        children: [innerElement],
-        sourceRange: range,
-      };
+  if (outer.foreignParent !== undefined && staysForeign(outer.foreignParent, tag.toLowerCase())) {
+    namespace = outer.foreignParent.namespace;
+    if (BREAKOUT_TAGS.has(tag.toLowerCase())) {
+      // Glimmer's message, which names SVG for a MathML parent too.
+      addError(ctx, `Cannot create a ${tag} inside an SVG context`, 'E017', range);
     }
-  );
+  } else {
+    // The HTML rules. Under an SVG or MathML parent the parser lowercases the
+    // tag name first.
+    if (outer.foreignParent !== undefined) tag = tag.toLowerCase();
+    // Any other element is in the namespace it renders in: for the first
+    // elements of a template, the one the template is rendered in.
+    namespace = tag === 'svg' ? 'svg' : tag === 'math' ? 'mathml' : outer.namespace;
+  }
+
+  const foreignParent: ForeignParent | undefined =
+    namespace === 'html'
+      ? undefined
+      : { namespace, name: tag.toLowerCase(), htmlEncoding: hasHtmlEncoding(node) };
+  // `<foreignObject>` outside an `<svg>` of this template is the child of an
+  // `<svg>` of another one.
+  const htmlChildren =
+    foreignParent !== undefined ? !staysForeign(foreignParent, '') : tag === 'foreignObject';
+
+  return {
+    tag,
+    namespace,
+    children: {
+      namespace: htmlChildren ? 'html' : namespace,
+      parentNamespace: outer.namespace,
+      foreignParent,
+    },
+    htmlChildren,
+  };
 }
 
 /**
- * Handle foreignObject element (switches back to HTML namespace for children).
- * foreignObject is an SVG element, but its children should be in HTML namespace.
+ * The namespace provider component that renders `children` in `namespace`.
  */
-function visitForeignObject(
-  ctx: CompilerContext,
-  node: ASTv1.ElementNode,
+function namespaceProvider(
+  namespace: ElementNamespace,
+  children: HBSChild[],
   range?: SourceRange
 ): HBSNode {
-  // Process children in HTML namespace context
-  const childrenInHtmlContext = withElementContext(
-    ctx,
-    { namespace: 'html', parentNamespace: ctx.elementContext.namespace },
-    () => getVisitChildren(ctx)(ctx, node.children)
-  );
-
-  // Process style attributes
-  const { styleEvents, regularAttrs } = processStyleAttributes(ctx, node);
-
-  // Build foreignObject as SVG element but with HTML-namespaced children wrapper
-  const attributes = processAttributes(ctx, regularAttrs);
-  const properties = processProperties(ctx, regularAttrs);
-  const events = processEvents(ctx, node, styleEvents);
-
-  // If there are children, wrap them with HTMLProvider
-  const wrappedChildren = childrenInHtmlContext.length > 0 ? [{
-    _nodeType: 'element' as const,
-    tag: runtimeTag(SYMBOLS.HTML_NAMESPACE),
+  return {
+    _nodeType: 'element',
+    tag: runtimeTag(NAMESPACE_PROVIDERS[namespace]),
     selfClosing: false,
     blockParams: [],
     hasStableChild: true,
     attributes: [],
     properties: [],
     events: [],
-    children: childrenInHtmlContext,
-    sourceRange: undefined,
-  } as HBSNode] : [];
-
-  return {
-    _nodeType: 'element',
-    tag: 'foreignObject',
-    selfClosing: node.selfClosing,
-    blockParams: [],
-    hasStableChild: hasStableChild(node),
-    attributes,
-    properties,
-    events,
-    children: wrappedChildren,
-    sourceRange: range,
-  };
-}
-
-/**
- * Inner element visitor (after namespace handling).
- */
-function visitElementInner(
-  ctx: CompilerContext,
-  node: ASTv1.ElementNode,
-  range?: SourceRange
-): HBSNode {
-  let actualTag = node.tag;
-
-  // Restore original tag names
-  if (node.tag === '__wrapped_math__') {
-    actualTag = 'math';
-  } else if (node.tag === '__wrapped_svg__') {
-    actualTag = 'svg';
-  }
-
-  // NOTE: rewriteOnEventAttributes and rewriteSplatLocalOverrides are called
-  // in visitElement (the outer entry point), not here, to avoid double-processing.
-
-  // Add block params to a fresh scope frame so nested elements with matching
-  // block-param names shadow rather than clobber the outer binding.
-  ctx.scopeTracker.enterScope('element-block');
-  for (const param of node.blockParams) {
-    warnOnReservedBinding(ctx, param);
-    ctx.scopeTracker.addBinding(param, { kind: 'block-param', name: param });
-  }
-
-  // Visit children
-  const children = getVisitChildren(ctx)(ctx, node.children);
-
-  // Exit scope, restoring outer bindings.
-  ctx.scopeTracker.exitScope();
-
-  // Process attributes
-  const { styleEvents, regularAttrs } = processStyleAttributes(ctx, node);
-  const attributes = processAttributes(ctx, regularAttrs);
-  const properties = processProperties(ctx, regularAttrs);
-  const baseEvents = processEvents(ctx, node, styleEvents);
-
-  // Optimize text children (pure function)
-  const { children: optimizedChildren, additionalEvents } = optimizeTextChild(
-    actualTag,
     children,
-    ctx.flags.EMBER_NATIVE === true,
-    isArgComponentTag(ctx, actualTag)
-  );
-  const events = [...baseEvents, ...additionalEvents];
-
-  // Compute tag name source range for the original tag (handles wrapped names)
-  const tagRange = range ? {
-    start: range.start + 1,
-    end: range.start + 1 + node.tag.length,
-  } : undefined;
-
-  // Manual component name customization for traceability
-  if (ctx.customizeComponentName && isComponentName(actualTag)) {
-    actualTag = ctx.customizeComponentName(actualTag);
-  }
-
-  return {
-    _nodeType: 'element',
-    tag: actualTag,
-    selfClosing: node.selfClosing,
-    blockParams: node.blockParams,
-    hasStableChild: hasStableChild(node),
-    attributes,
-    properties,
-    events,
-    children: optimizedChildren,
     sourceRange: range,
-    tagRange,
   };
 }
 

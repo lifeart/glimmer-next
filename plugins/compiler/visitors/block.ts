@@ -10,7 +10,7 @@ import type { SerializedValue, HBSControlExpression, HBSChild, HBSNode, Attribut
 import { literal, getter, helper, isSerializedValue, isHBSNode } from '../types';
 import { INTERNAL_HELPERS } from '../serializers/symbols';
 import { getNodeRange, serializeValueToString, getBlockParamRanges, getPathExpressionString } from './utils';
-import { addWarning } from '../context';
+import { addWarning, isArgComponentTag } from '../context';
 import { isLooseBlockComponent } from './loose';
 
 /**
@@ -47,6 +47,14 @@ const BUILTIN_BLOCK_KEYWORDS = new Set([
 ]);
 
 /**
+ * Whether `{{#each-in}}` is Ember's keyword (createEachInBlock): in the Ember
+ * native layer (G5), and for a host that asks for it (EMBER_EACH_IN).
+ */
+function isEachInKeyword(ctx: CompilerContext): boolean {
+  return ctx.flags.EMBER_NATIVE === true || ctx.flags.EMBER_EACH_IN === true;
+}
+
+/**
  * Check if a block statement is a component invocation.
  * A block is a component invocation when the name is either a known binding
  * (including user-provided scope bindings that shadow built-in keywords) or
@@ -65,10 +73,14 @@ function isComponentBlock(ctx: CompilerContext, node: ASTv1.BlockStatement): boo
   // `{{#if}}` resolves to the user-provided `if` component when present.
   if (ctx.scopeTracker.hasBinding(name)) return true;
   if (BUILTIN_BLOCK_KEYWORDS.has(name)) return false;
-  // `{{#each-in}}` is a keyword in the Ember native layer (G5).
-  if (name === 'each-in' && ctx.flags.EMBER_NATIVE === true) return false;
+  // `{{#each-in}}` is a keyword in the Ember native layer (G5) and under
+  // EMBER_EACH_IN.
+  if (name === 'each-in' && isEachInKeyword(ctx)) return false;
   // Dotted path
   if (name.includes('.')) return true;
+  // Ember: `{{#@comp}}…{{/@comp}}` invokes the component an argument holds, as
+  // `<@comp>…</@comp>` does.
+  if (isArgComponentTag(ctx, name)) return true;
   // In compat mode, hyphenated names are component invocations (Ember convention).
   // E.g., {{#foo-bar}}...{{/foo-bar}} is a component block.
   if (ctx.flags.IS_GLIMMER_COMPAT_MODE && name.includes('-')) return true;
@@ -101,7 +113,12 @@ function convertComponentBlock(
   // the root scope — a curly block inside an element or another block became
   // a `$_tag('FooBar', …)` element whose block params were dropped — and would
   // turn every `<FooBar>` element of the template into a component.
-  const compatCurly = !byName && ctx.flags.IS_GLIMMER_COMPAT_MODE && rawTag.includes('-');
+  // (An argument's name may have a dash, `{{#@my-comp}}`: it stays the path.)
+  const compatCurly =
+    !byName &&
+    ctx.flags.IS_GLIMMER_COMPAT_MODE &&
+    rawTag.includes('-') &&
+    !isArgComponentTag(ctx, rawTag);
   const tag = compatCurly ? toPascalCase(rawTag) : rawTag;
   const compatComponent = compatCurly && !ctx.scopeTracker.hasBinding(tag);
 
@@ -453,7 +470,7 @@ export function visitBlock(
       );
 
     case 'each-in':
-      if (ctx.flags.EMBER_NATIVE === true) {
+      if (isEachInKeyword(ctx)) {
         return createEachInBlock(
           ctx,
           node,
@@ -650,7 +667,7 @@ function describeInsertBeforeValue(value: ASTv1.Expression): string {
 
 /**
  * Ember `{{#each-in obj as |key value|}}…{{else}}…{{/each-in}}` (G5, the Ember
- * native layer): an `each` over `$__eachIn(obj)` — the object's entries as
+ * native layer; EMBER_EACH_IN): an `each` over `$__eachIn(obj)` — the object's entries as
  * `[key, value, rowKey]`, `rowKey` being the key Glimmer gives the entry's row
  * for the `key=` option — keyed by those row keys (`@each-in`). A row is built
  * with a reference to its entry and reads the block params through it

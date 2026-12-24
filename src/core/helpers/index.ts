@@ -5,6 +5,7 @@ export { $__debugger } from './debugger';
 export { $__array } from './array';
 export { $__hash } from './hash';
 export { $__cached, $__ref } from './cached';
+export { $_eager } from './eager';
 export { $__fn } from './fn';
 export { $__or } from './or';
 export { $__not } from './not';
