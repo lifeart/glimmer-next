@@ -902,11 +902,15 @@ export function $_hasBlock(slots: Record<string, unknown>, name = 'default') {
   return slot in slots && slots[slot] !== undefined;
 }
 
+// Whether the block is given with block params: the compiler marks a block
+// (`name_: true | false`), and an invocation without the block has no mark,
+// which is `false` too — `{{#if (has-block-params)}}` takes the value as its
+// condition.
 export function $_hasBlockParams(
   slots: Record<string, unknown>,
   slotName = 'default',
 ) {
-  return slots[`${blockName(slotName)}_`];
+  return slots[`${blockName(slotName)}_`] === true;
 }
 
 /**
