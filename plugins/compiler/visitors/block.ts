@@ -133,9 +133,11 @@ function convertComponentBlock(
   //   a) Compat mode + hyphenated curly component (Ember convention), OR
   //   b) The block name is a built-in keyword shadowed by a user scope
   //      binding (e.g. `{{#if some.thing}}` where `if` is in scope). The
-  //      condition/item/etc. would otherwise be silently dropped.
+  //      condition/item/etc. would otherwise be silently dropped, OR
+  //   c) Ember loose mode: the block is a component the host resolves by
+  //      name, which curries them onto it.
   const isShadowedKeyword = BUILTIN_BLOCK_KEYWORDS.has(rawTag);
-  const forwardPositional = !byName && (compatCurly || isShadowedKeyword);
+  const forwardPositional = byName || compatCurly || isShadowedKeyword;
   if (forwardPositional && node.params.length > 0) {
     for (let i = 0; i < node.params.length; i++) {
       const param = node.params[i];
@@ -290,14 +292,7 @@ function convertComponentHelperBlock(
   });
 
   // Remaining positional params (after the component name)
-  const positionalParams = byName ? [] : node.params.slice(1);
-  if (byName && node.params.length > 1) {
-    addWarning(
-      ctx,
-      `Positional parameters are not supported on component block "{{#component "${tag}"}}" and will be ignored`,
-      'W005'
-    );
-  }
+  const positionalParams = node.params.slice(1);
   for (let i = 0; i < positionalParams.length; i++) {
     const param = positionalParams[i];
     const value = getVisit(ctx)(ctx, param, false);

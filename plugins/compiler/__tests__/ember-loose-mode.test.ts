@@ -50,6 +50,9 @@ const CORPUS = [
   '{{#foo-bar a=1 as |v|}}{{v}}{{/foo-bar}}',
   '{{component "foo-bar" a=1}}',
   '{{#component "foo-bar"}}y{{/component}}',
+  '{{component "foo-bar" this.x 2 a=1}}',
+  '{{#component "foo-bar" this.x as |v|}}{{v}}{{/component}}',
+  '{{#foo-bar this.x 2 a=1 as |v|}}{{v}}{{/foo-bar}}',
   '<div>{{x-y}}</div>',
 ];
 
@@ -144,6 +147,63 @@ describe('curly components by name', () => {
     expect(loose('{{component "foo-bar" a=1}}')).toContain("$_c('foo-bar', $_args({ a: $_argThunk(() => 1) }, {}, $_edp), this)");
     expect(loose('{{#component "foo-bar"}}y{{/component}}')).toContain("$_c('foo-bar'");
     expect(loose('{{component "foo-bar"}}')).not.toContain('__fromComponentHelper__');
+  });
+});
+
+describe('positional arguments of a curly component by name', () => {
+  function looseWithoutWarning(tpl: string) {
+    const result = looseCompile(tpl);
+    expect(result.errors).toHaveLength(0);
+    expect(result.warnings.filter((w) => w.code === 'W005')).toHaveLength(0);
+    return result.code.split('/*#__PURE__*/').join('');
+  }
+
+  test('{{component "name" a b}} passes them as __pos<i>__ with their count', () => {
+    const code = looseWithoutWarning('{{component "foo-bar" this.x 2 a=1}}');
+    expect(code).toContain("$_c('foo-bar', $_args({");
+    expect(code).toMatch(/\ba: /);
+    expect(code).toMatch(/__pos0__: [^,]*\$__tag\(\$s, "x"\)/);
+    expect(code).toMatch(/__pos1__: [^,]*\b2\b/);
+    expect(code).toContain('__posCount__: 2');
+    expect(code).not.toContain('__pos2__');
+    expect(code).not.toContain('__fromComponentHelper__');
+  });
+
+  test('a curried component is a positional argument like any value', () => {
+    const code = looseWithoutWarning(
+      '{{component "-inner-component" (component "-looked-up" this.model.outerName this.model.outerAge)}}'
+    );
+    expect(code).toContain("$_c('-inner-component', $_args({");
+    expect(code).toMatch(/__pos0__: [^,]*\$_componentHelper\(/);
+    expect(code).toContain('__posCount__: 1');
+  });
+
+  test('{{#component "name" a}} and {{#name a b}} pass them too, with the block', () => {
+    const helperBlock = looseWithoutWarning('{{#component "foo-bar" this.x as |v|}}{{v}}{{/component}}');
+    expect(helperBlock).toContain("$_c('foo-bar', $_args({");
+    expect(helperBlock).toMatch(/__pos0__: [^,]*\$__tag\(\$s, "x"\)/);
+    expect(helperBlock).toContain('__posCount__: 1');
+    expect(helperBlock).toContain('default: (ctx0, v) =>');
+
+    const block = looseWithoutWarning('{{#foo-bar this.x 2 a=1 as |v|}}{{v}}{{/foo-bar}}');
+    expect(block).toContain("$_c('foo-bar', $_args({");
+    expect(block).toMatch(/\ba: 1/);
+    expect(block).toMatch(/__pos0__: [^,]*\$__tag\(\$s, "x"\)/);
+    expect(block).toMatch(/__pos1__: [^,]*\b2\b/);
+    expect(block).toContain('__posCount__: 2');
+    expect(block).toContain('default: (ctx0, v) =>');
+
+    expect(looseWithoutWarning('{{#widget this.x}}y{{/widget}}')).toContain('__posCount__: 1');
+  });
+
+  test('without positional arguments nothing is added', () => {
+    for (const tpl of [
+      '{{component "foo-bar" a=1}}',
+      '{{#component "foo-bar" a=1}}y{{/component}}',
+      '{{#foo-bar a=1}}y{{/foo-bar}}',
+    ]) {
+      expect(looseWithoutWarning(tpl), tpl).not.toContain('__pos');
+    }
   });
 });
 
