@@ -10,7 +10,7 @@ import type { SerializedValue, HBSControlExpression, HBSChild, HBSNode, Attribut
 import { literal, getter, helper, isSerializedValue, isHBSNode } from '../types';
 import { INTERNAL_HELPERS } from '../serializers/symbols';
 import { getNodeRange, serializeValueToString, getBlockParamRanges, getPathExpressionString } from './utils';
-import { addWarning } from '../context';
+import { addWarning, isArgComponentTag } from '../context';
 import { isLooseBlockComponent } from './loose';
 
 /**
@@ -78,6 +78,9 @@ function isComponentBlock(ctx: CompilerContext, node: ASTv1.BlockStatement): boo
   if (name === 'each-in' && isEachInKeyword(ctx)) return false;
   // Dotted path
   if (name.includes('.')) return true;
+  // Ember: `{{#@comp}}…{{/@comp}}` invokes the component an argument holds, as
+  // `<@comp>…</@comp>` does.
+  if (isArgComponentTag(ctx, name)) return true;
   // In compat mode, hyphenated names are component invocations (Ember convention).
   // E.g., {{#foo-bar}}...{{/foo-bar}} is a component block.
   if (ctx.flags.IS_GLIMMER_COMPAT_MODE && name.includes('-')) return true;
@@ -110,7 +113,12 @@ function convertComponentBlock(
   // the root scope — a curly block inside an element or another block became
   // a `$_tag('FooBar', …)` element whose block params were dropped — and would
   // turn every `<FooBar>` element of the template into a component.
-  const compatCurly = !byName && ctx.flags.IS_GLIMMER_COMPAT_MODE && rawTag.includes('-');
+  // (An argument's name may have a dash, `{{#@my-comp}}`: it stays the path.)
+  const compatCurly =
+    !byName &&
+    ctx.flags.IS_GLIMMER_COMPAT_MODE &&
+    rawTag.includes('-') &&
+    !isArgComponentTag(ctx, rawTag);
   const tag = compatCurly ? toPascalCase(rawTag) : rawTag;
   const compatComponent = compatCurly && !ctx.scopeTracker.hasBinding(tag);
 

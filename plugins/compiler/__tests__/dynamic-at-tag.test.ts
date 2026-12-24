@@ -90,3 +90,48 @@ describe('Ember compat: `<@comp>` is a dynamic component', () => {
     expect(compile('<@comp />', COMPAT).code).toContain("$_tag('@comp'");
   });
 });
+
+/**
+ * Ember (compat and native): the block form `{{#@comp}}…{{/@comp}}` invokes
+ * the component an argument holds, as `<@comp>…</@comp>` does. A block whose
+ * path is an argument with no member was no block the compiler knew (it is not
+ * a keyword, has no dot and no dash), and a block with no params was dropped:
+ * the template rendered nothing where it invokes the component.
+ */
+describe('Ember: `{{#@comp}}` is a dynamic component', () => {
+  const EMBER_COMPAT = {
+    flags: { IS_GLIMMER_COMPAT_MODE: true, WITH_EMBER_INTEGRATION: true },
+  } as const;
+  const NATIVE = {
+    flags: { IS_GLIMMER_COMPAT_MODE: true, WITH_EMBER_INTEGRATION: true, EMBER_NATIVE: true },
+  } as const;
+
+  test('the block and its block params are the component\'s default block', () => {
+    for (const options of [EMBER_COMPAT, NATIVE]) {
+      const { code, errors } = compile('{{#@comp as |v|}}[{{v}}]{{/@comp}}', options);
+      expect(errors).toHaveLength(0);
+      expect(code).toContain('$_dc(() => $a.comp');
+      expect(code).toMatch(/default: \(ctx0, v\) => \["\[", /);
+    }
+  });
+
+  test('a block without params, and an {{else}} block', () => {
+    expect(compile('{{#@comp}}text{{/@comp}}', EMBER_COMPAT).code).toMatch(
+      /\$_dc\(\(\) => \$a\.comp[\s\S]*default: ctx0 => \["text"\]/,
+    );
+    const inverse = compile('{{#@comp}}main{{else}}other{{/@comp}}', EMBER_COMPAT).code;
+    expect(inverse).toContain('$_dc(() => $a.comp');
+    expect(inverse).toMatch(/inverse: ctx\d+ => \["other"\]/);
+  });
+
+  test('an argument whose name has a dash stays the argument', () => {
+    const { code } = compile('{{#@my-comp}}text{{/@my-comp}}', EMBER_COMPAT);
+    expect(code).toContain('$_dc(() => $a["my-comp"]');
+    expect(code).not.toContain('MyComp');
+  });
+
+  test('standalone gxt: the block is not a component', () => {
+    expect(compile('{{#@comp}}text{{/@comp}}').code).not.toContain('$_dc(');
+  });
+});
+
