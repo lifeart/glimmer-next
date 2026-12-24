@@ -173,6 +173,20 @@ export type Flags = {
   // `$__eachIn` is auto-imported only under this flag (or EMBER_NATIVE);
   // standalone and compat output are byte-identical when off.
   EMBER_EACH_IN: boolean;
+  // Ember template-function brand (the Ember compat build; EMBER_NATIVE
+  // implies it). Compile-time only, emission-affecting, default off: a
+  // template-only template (`const X = <template>…</template>`,
+  // `export default <template>…</template>`, the template maker of a
+  // build-time `precompileTemplate(…)`) is wrapped in `$_tpl(...)`, the brand
+  // `isTemplateFn` reads. A template-only template is a plain function, which
+  // a host cannot tell from a function that is a helper: with the brand the
+  // value of a content mustache (`{{this.Icon}}`) that is such a template
+  // renders as a component (the content binding's `CONTENT_COMPONENT`), where
+  // an unbranded one is called as a plain function, without a render context.
+  // Class-body templates are carried by their class and stay unbranded.
+  // `$_tpl` is auto-imported only under this flag (or EMBER_NATIVE);
+  // standalone and compat output are byte-identical when off.
+  EMBER_TEMPLATE_BRAND: boolean;
 };
 
 export function defaultFlags() {
@@ -202,5 +216,6 @@ export function defaultFlags() {
     EMBER_ARG_LABELS: false,
     EMBER_TEMPLATE_ORDER: false,
     EMBER_EACH_IN: false,
+    EMBER_TEMPLATE_BRAND: false,
   } as Flags;
 }

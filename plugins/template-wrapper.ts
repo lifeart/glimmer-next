@@ -20,6 +20,7 @@ import {
   PROPERTY_TAG_SYMBOLS,
   RECYCLE_SYMBOLS,
   SELF_SYMBOLS,
+  TEMPLATE_BRAND_SYMBOLS,
   TEMPLATE_ORDER_SYMBOLS,
 } from './symbols';
 import type { Flags } from './flags';
@@ -65,13 +66,18 @@ export function looseBuiltinsPreamble(template: WrappableTemplate): string {
     : `${LOOSE_BUILTINS_SYMBOL}(this, ${JSON.stringify(names)});`;
 }
 
+/** Whether a template-only template is branded `$_tpl(…)` under `flags`. */
+function brandsTemplates(flags: Partial<Flags>): boolean {
+  return flags.EMBER_NATIVE === true || flags.EMBER_TEMPLATE_BRAND === true;
+}
+
 /**
  * The `function () { … }` wrapper of a `<template>` (template-tag) template:
  * `$_GET_ARGS`, the preamble locals the body actually references (ground truth
  * from the compiler), `const roots = …` and `$_fin(roots, this)`. Under
- * EMBER_NATIVE a template-only template is branded `$_tpl(function Name() {…})`
- * (G14). With every Ember-native flag off the text is exactly the historic
- * assembler output.
+ * EMBER_NATIVE or EMBER_TEMPLATE_BRAND a template-only template is branded
+ * `$_tpl(function Name() {…})` (G14). With every Ember flag off the text is
+ * exactly the historic assembler output.
  */
 export function buildTemplateTagFunction(
   template: WrappableTemplate,
@@ -97,12 +103,13 @@ export function buildTemplateTagFunction(
       ${declareRoots}
       ${declareReturn}
     }`;
-  // EMBER_NATIVE (G14): brand template-only templates so the host can tell
-  // them apart from its own function-shaped values (`isTemplateFn`).
+  // EMBER_NATIVE (G14) / EMBER_TEMPLATE_BRAND: brand template-only templates
+  // so the host can tell them apart from its own function-shaped values
+  // (`isTemplateFn`).
   // Class-body templates are carried by their class and stay unbranded.
   // The call wrapper defeats JS name inference (`const Foo = $_tpl(function
   // () {…})` has an empty `.name`), so name the function after its binding.
-  if (flags.EMBER_NATIVE === true && options.isClassTemplate !== true) {
+  if (brandsTemplates(flags) && options.isClassTemplate !== true) {
     const name = options.templateName;
     const fn = name ? `function ${name}${result.slice('function '.length)}` : result;
     result = `$_tpl(${fn})`;
@@ -151,6 +158,7 @@ export function nativeTemplateSymbols(flags: Partial<Flags>): string[] {
   if (flags.EMBER_NATIVE === true) symbols.push(...NATIVE_SYMBOLS);
   else if (flags.WITH_EMBER_INTEGRATION === true) symbols.push(...COMPAT_SYMBOLS);
   if (flags.EMBER_EACH_IN === true) symbols.push(...EACH_IN_SYMBOLS);
+  if (flags.EMBER_TEMPLATE_BRAND === true) symbols.push(...TEMPLATE_BRAND_SYMBOLS);
   if (flags.EMBER_OUTLET === true) symbols.push(...OUTLET_SYMBOLS);
   if (flags.EMBER_PROPERTY_TAGS === true) symbols.push(...PROPERTY_TAG_SYMBOLS);
   if (flags.EMBER_SELF === true) symbols.push(...SELF_SYMBOLS);

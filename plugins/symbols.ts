@@ -146,6 +146,12 @@ export const NATIVE_SYMBOLS: readonly string[] = ['$_tpl', '$__tag', '$__eachIn'
 // byte-identical).
 export const EACH_IN_SYMBOLS: readonly string[] = ['$__eachIn'];
 
+// Ember template-function brand outside the native layer
+// (EMBER_TEMPLATE_BRAND): `$_tpl` (also a NATIVE_SYMBOLS member). Same rule as
+// NATIVE_SYMBOLS (imported only under the flag; flag-off output stays
+// byte-identical).
+export const TEMPLATE_BRAND_SYMBOLS: readonly string[] = ['$_tpl'];
+
 // Ember `{{outlet}}` keyword (EMBER_OUTLET compile flag, G3). Same rule as
 // NATIVE_SYMBOLS: outside the always-on barrel import (flag-off output stays
 // byte-identical); the module assembler imports it only under the flag.
