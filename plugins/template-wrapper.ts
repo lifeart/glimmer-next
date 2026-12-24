@@ -12,6 +12,7 @@
 import {
   SYMBOLS,
   COMPAT_SYMBOLS,
+  EACH_IN_SYMBOLS,
   LOOSE_BUILTINS_SYMBOL,
   LOOSE_SYMBOLS,
   NATIVE_SYMBOLS,
@@ -149,6 +150,7 @@ export function nativeTemplateSymbols(flags: Partial<Flags>): string[] {
   const symbols: string[] = [];
   if (flags.EMBER_NATIVE === true) symbols.push(...NATIVE_SYMBOLS);
   else if (flags.WITH_EMBER_INTEGRATION === true) symbols.push(...COMPAT_SYMBOLS);
+  if (flags.EMBER_EACH_IN === true) symbols.push(...EACH_IN_SYMBOLS);
   if (flags.EMBER_OUTLET === true) symbols.push(...OUTLET_SYMBOLS);
   if (flags.EMBER_PROPERTY_TAGS === true) symbols.push(...PROPERTY_TAG_SYMBOLS);
   if (flags.EMBER_SELF === true) symbols.push(...SELF_SYMBOLS);

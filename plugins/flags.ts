@@ -161,6 +161,18 @@ export type Flags = {
   // `$_eager` is auto-imported only under this flag; standalone, compat and
   // native output are byte-identical when off.
   EMBER_TEMPLATE_ORDER: boolean;
+  // Ember `{{#each-in}}` keyword (the Ember compat build; EMBER_NATIVE implies
+  // it). Compile-time only, emission-affecting, default off:
+  // `{{#each-in obj key=K as |key value|}}…{{else}}…{{/each-in}}` is an `each`
+  // over `$__eachIn(obj, K)` — the object's entries, from the host's
+  // `eachInEntries` hook when one is registered — keyed by the row keys
+  // `$__eachIn` gives them (`$_itemRefKey("@each-in")`), each row reading its
+  // key and value through the reference to its entry. Without the flag a
+  // hyphenated block is a component invoked by name in compat mode
+  // (`{{#each-in}}` → `EachIn`), which a strict template has no value for.
+  // `$__eachIn` is auto-imported only under this flag (or EMBER_NATIVE);
+  // standalone and compat output are byte-identical when off.
+  EMBER_EACH_IN: boolean;
 };
 
 export function defaultFlags() {
@@ -189,5 +201,6 @@ export function defaultFlags() {
     EMBER_WHITESPACE: false,
     EMBER_ARG_LABELS: false,
     EMBER_TEMPLATE_ORDER: false,
+    EMBER_EACH_IN: false,
   } as Flags;
 }

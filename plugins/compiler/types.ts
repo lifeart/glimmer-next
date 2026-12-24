@@ -181,6 +181,13 @@ export interface CompilerFlags {
    * See plugins/flags.ts.
    */
   readonly EMBER_TEMPLATE_ORDER?: boolean;
+  /**
+   * Ember `{{#each-in}}` keyword (a host opt-in; EMBER_NATIVE implies it). When
+   * true, `{{#each-in obj key=K as |key value|}}` is an `each` over
+   * `$__eachIn(obj, K)` keyed by the row keys of its entries. Off (default)
+   * keeps compat and standalone output byte-identical. See plugins/flags.ts.
+   */
+  readonly EMBER_EACH_IN?: boolean;
 }
 
 /**
@@ -216,6 +223,7 @@ export const DEFAULT_FLAGS: CompilerFlags = Object.freeze({
   EMBER_WHITESPACE: false, // Glimmer's parse and whitespace text nodes (host opt-in)
   EMBER_ARG_LABELS: false, // source paths of helper / modifier arguments (host opt-in, debug)
   EMBER_TEMPLATE_ORDER: false, // $_eager(() => …) content read in template order (host opt-in)
+  EMBER_EACH_IN: false, // {{#each-in}} -> each over $__eachIn(obj, key) (host opt-in)
 });
 
 /**

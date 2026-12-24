@@ -140,6 +140,12 @@ export const ITEM_REFS_SYMBOLS: readonly string[] = ['$_itemRefKey'];
 // MAIN_IMPORT only when the flag is on.
 export const NATIVE_SYMBOLS: readonly string[] = ['$_tpl', '$__tag', '$__eachIn', '$_trustAttr'];
 
+// Ember `{{#each-in}}` keyword outside the native layer (EMBER_EACH_IN): the
+// iteration source `$__eachIn` (also a NATIVE_SYMBOLS member). Same rule as
+// NATIVE_SYMBOLS (imported only under the flag; flag-off output stays
+// byte-identical).
+export const EACH_IN_SYMBOLS: readonly string[] = ['$__eachIn'];
+
 // Ember `{{outlet}}` keyword (EMBER_OUTLET compile flag, G3). Same rule as
 // NATIVE_SYMBOLS: outside the always-on barrel import (flag-off output stays
 // byte-identical); the module assembler imports it only under the flag.
