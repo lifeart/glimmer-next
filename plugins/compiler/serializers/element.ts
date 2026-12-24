@@ -19,7 +19,7 @@ import type {
 } from '../types';
 import { isSerializedValue, isRuntimeTag, path } from '../types';
 import { SYMBOLS, EVENT_TYPE, INTERNAL_HELPERS } from './symbols';
-import { buildValue, buildPathExpression, buildNativeArg, buildArgLabels, selfHeadedName, emittedRootName, emittedPathName, brandArgGetter, withArgSource } from './value';
+import { buildValue, buildPathExpression, buildNativeArg, buildArgLabels, calleeLabel, selfHeadedName, emittedRootName, emittedPathName, brandArgGetter, withArgSource } from './value';
 import { B, serializeJS, type JSExpression, type JSProperty } from '../builder';
 import { escapeBindingName } from '../utils/js-utils';
 import { replaceBindingRefs } from './binding-refs';
@@ -753,7 +753,12 @@ function buildModifierExpr(
     }
     // EMBER_ARG_LABELS: the source paths of the arguments, after the render
     // context (`undefined` in compat, which passes none).
-    const labels = buildArgLabels(ctx, mod.positional, mod.named);
+    const labels = buildArgLabels(
+      ctx,
+      mod.positional,
+      mod.named,
+      isKnownModifier ? calleeLabel(ctx, mod.name) : null
+    );
     if (labels !== null) {
       if (!native) callArgs.push(B.undef());
       callArgs.push(labels);

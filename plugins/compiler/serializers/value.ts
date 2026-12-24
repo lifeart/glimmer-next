@@ -288,19 +288,42 @@ function argLabel(ctx: CompilerContext, value: SerializedValue): string | null {
 }
 
 /**
+ * EMBER_ARG_LABELS: the label of a call's callee, its source path, when the
+ * callee is a value the template reads where it renders: `this.foo`, `@foo`,
+ * a member of a binding (`x.foo`) or a name a block binds (`as |foo|`).
+ * Glimmer names such a callee in the assertion for a value that is not a
+ * helper / modifier ("the incorrect definition is the value at the path
+ * `this.foo`"). `null` for a name the host resolves and for a lexical binding
+ * (Glimmer resolves both when it compiles the template and reports them
+ * without a path).
+ */
+export function calleeLabel(ctx: CompilerContext, name: string): string | null {
+  if (name.startsWith('$') || !ARG_LABEL_TEXT.test(name)) return null;
+  if (name.startsWith('@') || name.startsWith('this.')) return name;
+  const dot = name.indexOf('.');
+  const binding = ctx.scopeTracker.resolve(dot === -1 ? name : name.slice(0, dot));
+  if (binding === undefined) return null;
+  if (dot !== -1) return name;
+  return binding.kind === 'block-param' || binding.kind === 'let-binding' ? name : null;
+}
+
+/**
  * EMBER_ARG_LABELS: the labels argument of an Ember helper / modifier call
- * site — `{ positional: [...], named: {...} }` with the source text of each
- * path argument (`null` for a positional argument that is not a path; a named
- * argument that is not a path is left out, and so is a part without labels).
- * `null` when the flag is off, outside the Ember dialect
- * (WITH_EMBER_INTEGRATION), or when no argument is a path: the call keeps its
- * shape. The host gives the argument references these debug labels, as
- * Glimmer labels a path reference with its path.
+ * site — `{ positional: [...], named: {...}, callee: "…" }` with the source
+ * text of each path argument (`null` for a positional argument that is not a
+ * path; a named argument that is not a path is left out) and of the callee
+ * when it is a value read from a path (`calleeLabel`). A part without labels
+ * is left out. `null` when the flag is off, outside the Ember dialect
+ * (WITH_EMBER_INTEGRATION), or when there is no label at all: the call keeps
+ * its shape. The host gives the argument references these debug labels, as
+ * Glimmer labels a path reference with its path, and names the callee by its
+ * path when its value is not a helper / modifier.
  */
 export function buildArgLabels(
   ctx: CompilerContext,
   positional: readonly SerializedValue[],
-  named: ReadonlyMap<string, SerializedValue>
+  named: ReadonlyMap<string, SerializedValue>,
+  callee: string | null = null
 ): JSExpression | null {
   if (ctx.flags.EMBER_ARG_LABELS !== true || ctx.flags.WITH_EMBER_INTEGRATION !== true) return null;
   const positionalLabels = positional.map((arg) => argLabel(ctx, arg));
@@ -319,6 +342,7 @@ export function buildArgLabels(
     );
   }
   if (namedLabels.length > 0) parts.push(B.prop('named', B.object(namedLabels)));
+  if (callee !== null) parts.push(B.prop('callee', B.string(callee)));
   return parts.length > 0 ? B.object(parts) : null;
 }
 
@@ -1375,7 +1399,12 @@ function buildMaybeHelper(
   // templates / instances apart.
   // EMBER_ARG_LABELS: the source paths of the arguments, after the context
   // and the call-site index (`undefined` where the call has none).
-  const labels = buildArgLabels(ctx, positional, named);
+  const labels = buildArgLabels(
+    ctx,
+    positional,
+    named,
+    resolvedRef ? calleeLabel(ctx, name) : null
+  );
   if (native) {
     const namedObj = namedProps.length > 0 ? B.object(namedProps) : B.emptyObject();
     const nativeArgs: JSExpression[] = [
