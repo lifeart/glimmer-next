@@ -173,7 +173,7 @@ describe('ambiguous append: $_looseAppend', () => {
     const sexp = loose('{{if (x-truthy this.a) "y"}}');
     expect(sexp).toContain('$_maybeHelper("x-truthy"');
     expect(sexp).not.toContain('$_looseAppend');
-    expect(loose('<Foo @a={{foo-bar}} />', ['Foo'])).toContain('$_maybeHelper("foo-bar"');
+    expect(loose('<Foo @a={{foo-bar 1}} />', ['Foo'])).toContain('$_maybeHelper("foo-bar"');
   });
 
   test('keywords and lexical bindings are not looked up', () => {
@@ -250,6 +250,97 @@ describe('free paths', () => {
     ]);
     expect(looseCompile('{{#each this.a as |hello|}}{{hello.world}}{{/each}}').errors).toHaveLength(0);
     expect(compile('{{hello.world}}', { flags: LOOSE_FLAGS as never }).errors).toHaveLength(0);
+  });
+});
+
+describe('a bare free name as a named argument', () => {
+  const error = (arg: string, name: string) =>
+    `You attempted to pass a path as argument (\`${arg}={{${name}}}\`) but ${name} was not in scope. Try:\n` +
+    `* \`${arg}={{this.${name}}}\` if this is meant to be a property lookup, or\n` +
+    `* \`${arg}={{(${name})}}\` if this is meant to invoke the resolved helper, or\n` +
+    `* \`${arg}={{helper "${name}"}}\` if this is meant to pass the resolved helper by value`;
+
+  test('`@arg={{free}}` is Glimmer\'s compile error in a loose template', () => {
+    expect(looseCompile('<Bar @content={{foo}} />').errors.map((e) => e.message)).toEqual([
+      error('@content', 'foo'),
+    ]);
+    expect(looseCompile('<Bar @a={{foo-bar}} @b={{this.b}} />').errors.map((e) => e.message)).toEqual([
+      error('@a', 'foo-bar'),
+    ]);
+    // the component's own block params are not in scope for its arguments
+    expect(looseCompile('<Bar @content={{foo}} as |foo|>{{foo}}</Bar>').errors.map((e) => e.message)).toEqual([
+      error('@content', 'foo'),
+    ]);
+    // a lexical component, a path tag and a keyword Glimmer does not exempt
+    expect(looseCompile('<Bar @content={{foo}} />', ['Bar']).errors).toHaveLength(1);
+    expect(looseCompile('<this.bar @content={{foo}} />').errors).toHaveLength(1);
+    expect(looseCompile('<Bar @content={{has-block-params}} />').errors.map((e) => e.message)).toEqual([
+      error('@content', 'has-block-params'),
+    ]);
+  });
+
+  test('the error points at the argument', () => {
+    const tpl = '<Bar @content={{foo}} />';
+    const [e] = looseCompile(tpl).errors;
+    expect(e!.code).toBe('E002');
+    expect(tpl.slice(e!.sourceRange!.start, e!.sourceRange!.end)).toBe('@content={{foo}}');
+  });
+
+  test('values that are not a bare free name compile', () => {
+    for (const tpl of [
+      '<Bar @content={{this.foo}} />',
+      '<Bar @content={{@foo}} />',
+      '<Bar @content={{(foo)}} />',
+      '<Bar @content={{foo 1}} />',
+      '<Bar @content={{foo a=1}} />',
+      '<Bar @content="{{foo}}" />',
+      '<Bar @content="a {{foo}} b" />',
+      '<Bar @content="foo" />',
+      '<Bar @content={{helper "foo"}} />',
+      '<Bar @content={{true}} />',
+      '<Bar @content={{null}} />',
+      '<Bar @content={{undefined}} />',
+      '<Bar @content={{1}} />',
+      '<Bar @content={{"foo"}} />',
+      '<Bar @content={{has-block}} />',
+      '{{#let this.foo as |foo|}}<Bar @content={{foo}} />{{/let}}',
+      '{{#each this.list as |foo|}}<Bar @content={{foo}} />{{/each}}',
+      '<Baz as |foo|><Bar @content={{foo}} /></Baz>',
+      '{{#let this.foo as |foo|}}<Bar @content={{foo.bar}} />{{/let}}',
+    ]) {
+      expect(looseCompile(tpl).errors.map((e) => e.message), tpl).toEqual([]);
+    }
+    expect(looseCompile('<Bar @content={{foo}} />', ['foo']).errors).toHaveLength(0);
+  });
+
+  test('an attribute that is not an argument keeps resolving a helper by name', () => {
+    expect(loose('<div title={{foo-bar}}></div>')).toContain('$_maybeHelper("foo-bar"');
+    expect(loose('<Bar title={{foo-bar}} />')).toContain('$_maybeHelper("foo-bar"');
+  });
+
+  test('strict templates and the flag off compile as without the rule', () => {
+    const tpl = '<Bar @content={{foo}} />';
+    const messages = (options: Parameters<typeof compile>[1]) =>
+      compile(tpl, options).errors.map((e) => e.message);
+    // the flag off, and the flag on for a template that is not marked loose
+    const off = compile(tpl, { flags: NATIVE as never, strictMode: false });
+    expect(off.errors).toHaveLength(0);
+    const unmarked = compile(tpl, { flags: LOOSE_FLAGS as never });
+    expect(unmarked.errors).toHaveLength(0);
+    expect(unmarked.code).toBe(off.code);
+    // a strict template has its own error for a free name, and none for a name in scope
+    expect(messages({ flags: LOOSE_FLAGS as never, strictMode: true })).toEqual([
+      'Attempted to resolve a helper in a strict mode template, but that value was not in scope: foo',
+    ]);
+    expect(
+      messages({ flags: LOOSE_FLAGS as never, strictMode: true, bindings: new Set(['Bar', 'foo']) })
+    ).toEqual([]);
+    // standalone gxt
+    for (const strictMode of [undefined, false]) {
+      expect(
+        messages({ flags: {} as never, strictMode, bindings: new Set(['Bar']) }).join('\n')
+      ).not.toContain('You attempted to pass a path as argument');
+    }
   });
 });
 

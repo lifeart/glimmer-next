@@ -21,7 +21,7 @@ import type {
 import { literal, helper, getter, isSerializedValue, runtimeTag } from '../types';
 import { getNodeRange, serializeValueToString, getAttributeNameRange, getPathExpressionString, getElementBlockParamRanges, hasRealBinding } from './utils';
 import { withElementContext, addError, addWarning, isArgComponentTag } from '../context';
-import { looseComponentTagName } from './loose';
+import { looseArgPathError, looseComponentTagName } from './loose';
 import { SYMBOLS, INTERNAL_HELPERS } from '../serializers/symbols';
 import { blockSlotName } from '../utils/js-utils';
 
@@ -605,6 +605,11 @@ function processAttributes(
       return true;
     })
     .map((attr) => {
+      // Ember loose mode (G11): `@arg={{free}}` is Glimmer's compile-time error.
+      const argError = looseArgPathError(ctx, attr);
+      if (argError !== null) {
+        addError(ctx, argError, 'E002', getNodeRange(attr));
+      }
       const value = visitAttributeValue(ctx, attr.value);
       const nameRange = getAttributeNameRange(attr);
       return [attr.name, value, getNodeRange(attr), nameRange] as const;
