@@ -2143,6 +2143,13 @@ export class SyncListComponent<
       }
 
       if (items.length === 0 && !this.isFirstRender) {
+        // A list without rows has nothing to clean up, and the bulk clear
+        // would take the `{{else}}` block it shows with it (the block is the
+        // content of the parent then, and is not rendered again).
+        if (keyMap.size === 0) {
+          if (this.inverseFn) this.renderInverse();
+          return;
+        }
         if (this.fastCleanup()) {
           if (this.inverseFn) this.renderInverse();
           return;
@@ -2597,6 +2604,12 @@ export class AsyncListComponent<
     }
 
     if (items.length === 0 && !this.isFirstRender) {
+      // (See SyncListComponent.syncList: a list without rows keeps the
+      // `{{else}}` block it shows.)
+      if (this.keyMap.size === 0) {
+        if (this.inverseFn) this.renderInverse();
+        return;
+      }
       if (await this.fastCleanup()) {
         if (this.inverseFn) this.renderInverse();
         return;
