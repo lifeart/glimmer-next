@@ -11,7 +11,7 @@ import { literal, path, helper, getter, raw, isSerializedValue } from '../types'
 import { getNodeRange, resolvePath, serializeValueToString, getPathPartRanges, getPathExpressionString, hasRealBinding } from './utils';
 import { blockSlotName } from '../utils/js-utils';
 import { INTERNAL_HELPERS } from '../serializers/symbols';
-import { addError, addWarning } from '../context';
+import { addError } from '../context';
 import { isLooseAppend, looseFreePathError } from './loose';
 
 /**
@@ -601,8 +601,10 @@ function createComponentElement(
 
 /**
  * Ember loose mode (G11): `{{component "foo-bar" a=1}}` → a by-name component
- * node (`$_c("foo-bar", $_args({ a: … }))`). Positional arguments after the
- * name are not supported (a W005 warning, like curly block components).
+ * node (`$_c("foo-bar", $_args({ a: … }))`). The positional arguments after
+ * the name travel among the named ones as `@__pos0__`, `@__pos1__`, … with
+ * their count as `@__posCount__`, as for `{{component this.value a b}}`: the
+ * host curries them onto the component it resolves.
  */
 function createLooseNamedComponent(
   ctx: CompilerContext,
@@ -610,19 +612,23 @@ function createLooseNamedComponent(
   name: string,
   range?: SourceRange
 ): HBSNode {
-  if (node.params.length > 1) {
-    addWarning(
-      ctx,
-      `Positional parameters are not supported on component invocation "{{component "${name}"}}" and will be ignored`,
-      'W005'
-    );
-  }
   const attributes: Array<[string, SerializedValue]> = [];
   for (const pair of node.hash.pairs) {
     const value = getVisit(ctx)(ctx, pair.value, false);
     if (value !== null && isSerializedValue(value)) {
       attributes.push([`@${pair.key}`, getter(value, range)]);
     }
+  }
+  const positionalParams = node.params.slice(1);
+  for (let i = 0; i < positionalParams.length; i++) {
+    const value = getVisit(ctx)(ctx, positionalParams[i]!, false);
+    attributes.push([
+      `@__pos${i}__`,
+      getter(value !== null && isSerializedValue(value) ? value : literal(null), range),
+    ]);
+  }
+  if (positionalParams.length > 0) {
+    attributes.push(['@__posCount__', literal(positionalParams.length)]);
   }
   return { ...createSelfClosingComponentNode(name, attributes, range), byName: true };
 }

@@ -19,10 +19,16 @@ import type { Component, ComponentReturnType } from './component-class';
  * (`null` when it is not a path), `named[key]` for a named one. A part
  * without labels is absent. A host gives the argument references these
  * debug labels, as Glimmer labels a path reference with its path.
+ *
+ * `callee` is the source path of the helper / modifier itself when the
+ * template reads it from a path (`this.foo`, `@foo`, `x.foo`, a block param):
+ * a host names the path when the value there is not a helper / modifier. It
+ * is absent for a name the host resolves and for a lexical binding.
  */
 export interface ArgLabels {
   readonly positional?: readonly (string | null)[];
   readonly named?: Readonly<Record<string, string>>;
+  readonly callee?: string;
 }
 
 /**

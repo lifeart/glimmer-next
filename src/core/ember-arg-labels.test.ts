@@ -16,6 +16,13 @@
  * runtime hands them to the host helper / modifier manager. Without the flag,
  * or without a path argument, a call keeps its shape; standalone gxt is
  * unchanged.
+ *
+ * A call whose callee is itself read from a path (`(this.foo)`,
+ * `<div {{@mod}}>`, `{{x.fmt 1}}`, a block param) also carries that path, as
+ * `callee`: Glimmer names it when the value there is not a helper / modifier
+ * ("Expected a dynamic helper definition … the incorrect definition is the
+ * value at the path `this.foo`"). A name the host resolves and a lexical
+ * binding have no `callee`.
  */
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
 import { compile } from '../../plugins/compiler/compile';
@@ -107,6 +114,74 @@ describe('EMBER_ARG_LABELS: native emission', () => {
 
   test('flag off: no labels (guard)', () => {
     expect(code('{{fn this.myFunc @a}}', NATIVE, ['fn'])).toContain('{}, this, 0)]');
+  });
+});
+
+describe('EMBER_ARG_LABELS: the callee of a call read from a path', () => {
+  const flags = { ...COMPAT, ...LABELS };
+
+  test('compat: a helper read from `this`, with no argument', () => {
+    expect(code('{{#if (this.foo)}}x{{/if}}', flags)).toContain(
+      `[], {}, undefined, undefined, { callee: "this.foo" })`,
+    );
+  });
+
+  test('compat: a modifier read from `this`, with no argument', () => {
+    expect(code('<div {{this.foo}}></div>', flags)).toContain(
+      `$n, [], {}, undefined, { callee: "this.foo" })`,
+    );
+  });
+
+  test('the callee follows the labels of the arguments', () => {
+    expect(code('{{this.fmt this.a b=this.b}}', flags)).toContain(
+      `{ positional: ["this.a"], named: { b: "this.b" }, callee: "this.fmt" })`,
+    );
+    expect(code('<div {{this.mod this.a}}></div>', flags)).toContain(
+      `{ positional: ["this.a"], callee: "this.mod" })`,
+    );
+  });
+
+  test('an argument, a member of a binding and a block param are paths too', () => {
+    expect(code('{{@fmt 1}}', flags)).toContain(`{ callee: "@fmt" })`);
+    expect(code('<div {{@mod}}></div>', flags)).toContain(`{ callee: "@mod" })`);
+    expect(code('{{x.fmt 1}}', flags, ['x'])).toContain(`{ callee: "x.fmt" })`);
+    expect(code('<div {{x.mod}}></div>', flags, ['x'])).toContain(`{ callee: "x.mod" })`);
+    expect(code('{{#let this.h as |h|}}{{h 1}}{{/let}}', flags)).toContain(`{ callee: "h" })`);
+    expect(code('{{#let this.m as |m|}}<div {{m}}></div>{{/let}}', flags)).toContain(
+      `{ callee: "m" })`,
+    );
+  });
+
+  test('a lexical binding and a name the host resolves have no callee', () => {
+    for (const [tpl, bindings] of [
+      ['{{fmt 1}}', ['fmt']],
+      ['{{#if (fmt)}}x{{/if}}', ['fmt']],
+      ['<div {{mod}}></div>', ['mod']],
+      [`<button {{on 'click' this.foo}}>x</button>`, ['on']],
+      ['{{my-helper this.a}}', []],
+      [`<button {{on-ext 'click' this.foo}}>x</button>`, []],
+    ] as const) {
+      expect(code(tpl, flags, [...bindings]), tpl).not.toContain('callee');
+    }
+  });
+
+  test('native: the callee follows the call-site index / the render context', () => {
+    const native = { ...NATIVE, ...LABELS };
+    expect(code('{{#if (this.foo)}}x{{/if}}', native)).toContain(
+      `[], {}, this, 0, { callee: "this.foo" })`,
+    );
+    expect(code('<div {{this.foo}}></div>', native)).toContain(
+      `[], {}, this, { callee: "this.foo" })`,
+    );
+  });
+
+  test('flag off and standalone gxt: no callee (guard)', () => {
+    for (const tpl of ['{{#if (this.foo)}}x{{/if}}', '<div {{this.foo}}></div>', '{{@fmt 1}}']) {
+      expect(code(tpl, COMPAT), tpl).not.toContain('callee');
+      expect(code(tpl, NATIVE), tpl).not.toContain('callee');
+      expect(code(tpl, { IS_GLIMMER_COMPAT_MODE: true, ...LABELS }), tpl).not.toContain('callee');
+      expect(code(tpl, LABELS), tpl).not.toContain('callee');
+    }
   });
 });
 

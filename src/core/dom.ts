@@ -467,6 +467,17 @@ export function $prop(
     (EMBER_NATIVE || WITH_EMBER_INTEGRATION) &&
     key === 'value' &&
     ((element as Element).tagName === 'INPUT' || (element as Element).tagName === 'TEXTAREA');
+  // Ember (native and compat): every other property but `style` (an attribute,
+  // above) is Glimmer's DefaultDynamicProperty. A first value of null or
+  // undefined is not written. An update to null or undefined assigns it and
+  // then removes the attribute of that name: the property write alone leaves
+  // the attribute it reflects (`form.action = ''` is `<form action="">`). An
+  // `<option>`'s `selected` (Glimmer's OptionSelectedDynamicAttribute) is a
+  // boolean with no attribute to remove and keeps the plain write.
+  const glimmerProperty =
+    (EMBER_NATIVE || WITH_EMBER_INTEGRATION) &&
+    !liveInputValue &&
+    !(key === 'selected' && (element as Element).tagName === 'OPTION');
 
   if (isReactive) {
     let prevPropValue: any = undefined;
@@ -494,6 +505,19 @@ export function $prop(
           } else {
             api.attr(element as HTMLElement, 'style', text);
           }
+          return;
+        }
+        if (glimmerProperty) {
+          const nullish = normalized === null || normalized === undefined;
+          if (!written) {
+            written = true;
+            if (nullish) return;
+          } else if (normalized === prevPropValue) {
+            return;
+          }
+          prevPropValue = normalized;
+          api.prop(element, key, normalized);
+          if (nullish) (element as Element).removeAttribute(key);
           return;
         }
         const val = normalized === null ? '' : normalized;
@@ -544,6 +568,9 @@ export function $prop(
     if (styleAttribute) {
       const text = styleAttributeText(normalized);
       if (text !== null) api.attr(element as HTMLElement, 'style', text);
+      return;
+    }
+    if (glimmerProperty && (normalized === null || normalized === undefined)) {
       return;
     }
     api.prop(element, key, normalized);

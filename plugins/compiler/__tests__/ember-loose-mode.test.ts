@@ -50,6 +50,9 @@ const CORPUS = [
   '{{#foo-bar a=1 as |v|}}{{v}}{{/foo-bar}}',
   '{{component "foo-bar" a=1}}',
   '{{#component "foo-bar"}}y{{/component}}',
+  '{{component "foo-bar" this.x 2 a=1}}',
+  '{{#component "foo-bar" this.x as |v|}}{{v}}{{/component}}',
+  '{{#foo-bar this.x 2 a=1 as |v|}}{{v}}{{/foo-bar}}',
   '<div>{{x-y}}</div>',
 ];
 
@@ -147,6 +150,63 @@ describe('curly components by name', () => {
   });
 });
 
+describe('positional arguments of a curly component by name', () => {
+  function looseWithoutWarning(tpl: string) {
+    const result = looseCompile(tpl);
+    expect(result.errors).toHaveLength(0);
+    expect(result.warnings.filter((w) => w.code === 'W005')).toHaveLength(0);
+    return result.code.split('/*#__PURE__*/').join('');
+  }
+
+  test('{{component "name" a b}} passes them as __pos<i>__ with their count', () => {
+    const code = looseWithoutWarning('{{component "foo-bar" this.x 2 a=1}}');
+    expect(code).toContain("$_c('foo-bar', $_args({");
+    expect(code).toMatch(/\ba: /);
+    expect(code).toMatch(/__pos0__: [^,]*\$__tag\(\$s, "x"\)/);
+    expect(code).toMatch(/__pos1__: [^,]*\b2\b/);
+    expect(code).toContain('__posCount__: 2');
+    expect(code).not.toContain('__pos2__');
+    expect(code).not.toContain('__fromComponentHelper__');
+  });
+
+  test('a curried component is a positional argument like any value', () => {
+    const code = looseWithoutWarning(
+      '{{component "-inner-component" (component "-looked-up" this.model.outerName this.model.outerAge)}}'
+    );
+    expect(code).toContain("$_c('-inner-component', $_args({");
+    expect(code).toMatch(/__pos0__: [^,]*\$_componentHelper\(/);
+    expect(code).toContain('__posCount__: 1');
+  });
+
+  test('{{#component "name" a}} and {{#name a b}} pass them too, with the block', () => {
+    const helperBlock = looseWithoutWarning('{{#component "foo-bar" this.x as |v|}}{{v}}{{/component}}');
+    expect(helperBlock).toContain("$_c('foo-bar', $_args({");
+    expect(helperBlock).toMatch(/__pos0__: [^,]*\$__tag\(\$s, "x"\)/);
+    expect(helperBlock).toContain('__posCount__: 1');
+    expect(helperBlock).toContain('default: (ctx0, v) =>');
+
+    const block = looseWithoutWarning('{{#foo-bar this.x 2 a=1 as |v|}}{{v}}{{/foo-bar}}');
+    expect(block).toContain("$_c('foo-bar', $_args({");
+    expect(block).toMatch(/\ba: 1/);
+    expect(block).toMatch(/__pos0__: [^,]*\$__tag\(\$s, "x"\)/);
+    expect(block).toMatch(/__pos1__: [^,]*\b2\b/);
+    expect(block).toContain('__posCount__: 2');
+    expect(block).toContain('default: (ctx0, v) =>');
+
+    expect(looseWithoutWarning('{{#widget this.x}}y{{/widget}}')).toContain('__posCount__: 1');
+  });
+
+  test('without positional arguments nothing is added', () => {
+    for (const tpl of [
+      '{{component "foo-bar" a=1}}',
+      '{{#component "foo-bar" a=1}}y{{/component}}',
+      '{{#foo-bar a=1}}y{{/foo-bar}}',
+    ]) {
+      expect(looseWithoutWarning(tpl), tpl).not.toContain('__pos');
+    }
+  });
+});
+
 describe('ambiguous append: $_looseAppend', () => {
   test('a free name with no arguments is optional', () => {
     expect(loose('{{foo-bar}}')).toContain('$_looseAppend("foo-bar", [], {}, this, 0, true)');
@@ -173,7 +233,7 @@ describe('ambiguous append: $_looseAppend', () => {
     const sexp = loose('{{if (x-truthy this.a) "y"}}');
     expect(sexp).toContain('$_maybeHelper("x-truthy"');
     expect(sexp).not.toContain('$_looseAppend');
-    expect(loose('<Foo @a={{foo-bar}} />', ['Foo'])).toContain('$_maybeHelper("foo-bar"');
+    expect(loose('<Foo @a={{foo-bar 1}} />', ['Foo'])).toContain('$_maybeHelper("foo-bar"');
   });
 
   test('keywords and lexical bindings are not looked up', () => {
@@ -250,6 +310,97 @@ describe('free paths', () => {
     ]);
     expect(looseCompile('{{#each this.a as |hello|}}{{hello.world}}{{/each}}').errors).toHaveLength(0);
     expect(compile('{{hello.world}}', { flags: LOOSE_FLAGS as never }).errors).toHaveLength(0);
+  });
+});
+
+describe('a bare free name as a named argument', () => {
+  const error = (arg: string, name: string) =>
+    `You attempted to pass a path as argument (\`${arg}={{${name}}}\`) but ${name} was not in scope. Try:\n` +
+    `* \`${arg}={{this.${name}}}\` if this is meant to be a property lookup, or\n` +
+    `* \`${arg}={{(${name})}}\` if this is meant to invoke the resolved helper, or\n` +
+    `* \`${arg}={{helper "${name}"}}\` if this is meant to pass the resolved helper by value`;
+
+  test('`@arg={{free}}` is Glimmer\'s compile error in a loose template', () => {
+    expect(looseCompile('<Bar @content={{foo}} />').errors.map((e) => e.message)).toEqual([
+      error('@content', 'foo'),
+    ]);
+    expect(looseCompile('<Bar @a={{foo-bar}} @b={{this.b}} />').errors.map((e) => e.message)).toEqual([
+      error('@a', 'foo-bar'),
+    ]);
+    // the component's own block params are not in scope for its arguments
+    expect(looseCompile('<Bar @content={{foo}} as |foo|>{{foo}}</Bar>').errors.map((e) => e.message)).toEqual([
+      error('@content', 'foo'),
+    ]);
+    // a lexical component, a path tag and a keyword Glimmer does not exempt
+    expect(looseCompile('<Bar @content={{foo}} />', ['Bar']).errors).toHaveLength(1);
+    expect(looseCompile('<this.bar @content={{foo}} />').errors).toHaveLength(1);
+    expect(looseCompile('<Bar @content={{has-block-params}} />').errors.map((e) => e.message)).toEqual([
+      error('@content', 'has-block-params'),
+    ]);
+  });
+
+  test('the error points at the argument', () => {
+    const tpl = '<Bar @content={{foo}} />';
+    const [e] = looseCompile(tpl).errors;
+    expect(e!.code).toBe('E002');
+    expect(tpl.slice(e!.sourceRange!.start, e!.sourceRange!.end)).toBe('@content={{foo}}');
+  });
+
+  test('values that are not a bare free name compile', () => {
+    for (const tpl of [
+      '<Bar @content={{this.foo}} />',
+      '<Bar @content={{@foo}} />',
+      '<Bar @content={{(foo)}} />',
+      '<Bar @content={{foo 1}} />',
+      '<Bar @content={{foo a=1}} />',
+      '<Bar @content="{{foo}}" />',
+      '<Bar @content="a {{foo}} b" />',
+      '<Bar @content="foo" />',
+      '<Bar @content={{helper "foo"}} />',
+      '<Bar @content={{true}} />',
+      '<Bar @content={{null}} />',
+      '<Bar @content={{undefined}} />',
+      '<Bar @content={{1}} />',
+      '<Bar @content={{"foo"}} />',
+      '<Bar @content={{has-block}} />',
+      '{{#let this.foo as |foo|}}<Bar @content={{foo}} />{{/let}}',
+      '{{#each this.list as |foo|}}<Bar @content={{foo}} />{{/each}}',
+      '<Baz as |foo|><Bar @content={{foo}} /></Baz>',
+      '{{#let this.foo as |foo|}}<Bar @content={{foo.bar}} />{{/let}}',
+    ]) {
+      expect(looseCompile(tpl).errors.map((e) => e.message), tpl).toEqual([]);
+    }
+    expect(looseCompile('<Bar @content={{foo}} />', ['foo']).errors).toHaveLength(0);
+  });
+
+  test('an attribute that is not an argument keeps resolving a helper by name', () => {
+    expect(loose('<div title={{foo-bar}}></div>')).toContain('$_maybeHelper("foo-bar"');
+    expect(loose('<Bar title={{foo-bar}} />')).toContain('$_maybeHelper("foo-bar"');
+  });
+
+  test('strict templates and the flag off compile as without the rule', () => {
+    const tpl = '<Bar @content={{foo}} />';
+    const messages = (options: Parameters<typeof compile>[1]) =>
+      compile(tpl, options).errors.map((e) => e.message);
+    // the flag off, and the flag on for a template that is not marked loose
+    const off = compile(tpl, { flags: NATIVE as never, strictMode: false });
+    expect(off.errors).toHaveLength(0);
+    const unmarked = compile(tpl, { flags: LOOSE_FLAGS as never });
+    expect(unmarked.errors).toHaveLength(0);
+    expect(unmarked.code).toBe(off.code);
+    // a strict template has its own error for a free name, and none for a name in scope
+    expect(messages({ flags: LOOSE_FLAGS as never, strictMode: true })).toEqual([
+      'Attempted to resolve a helper in a strict mode template, but that value was not in scope: foo',
+    ]);
+    expect(
+      messages({ flags: LOOSE_FLAGS as never, strictMode: true, bindings: new Set(['Bar', 'foo']) })
+    ).toEqual([]);
+    // standalone gxt
+    for (const strictMode of [undefined, false]) {
+      expect(
+        messages({ flags: {} as never, strictMode, bindings: new Set(['Bar']) }).join('\n')
+      ).not.toContain('You attempted to pass a path as argument');
+    }
   });
 });
 

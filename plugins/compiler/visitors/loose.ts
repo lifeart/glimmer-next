@@ -16,8 +16,11 @@
  *     is first compiled for an owner); with no arguments, a name that is
  *     neither renders nothing;
  *   - sub-expressions / attribute values are helpers and modifiers are
- *     modifiers — those already reach the host managers as name strings.
+ *     modifiers — those already reach the host managers as name strings;
+ *   - a named argument whose value is a bare free name (`@arg={{name}}`) is a
+ *     compile error: it reads as a value and as a helper call alike.
  */
+import type { ASTv1 } from '@glimmer/syntax';
 import type { CompilerContext } from '../context';
 import type { SourceRange } from '../types';
 import { addError } from '../context';
@@ -158,4 +161,32 @@ export function looseFreePathError(
   return position === 'append'
     ? `You attempted to render a path (\`{{${path}}}\`), but ${head} was not in scope`
     : `You attempted to invoke a path (\`{{#${path}}}\`) but ${head} was not in scope`;
+}
+
+/**
+ * A loose template passes a bare free name as a named argument
+ * (`<Bar @content={{foo}} />`): Glimmer's compile-time error (`checkArgCall`
+ * in @glimmer/syntax `v2/normalize.ts`), because the mustache reads as a value
+ * passed by reference and as a call of the helper `foo` alike. `null` when the
+ * argument is fine: a strict template, a value that is not a mustache
+ * (`@a="{{foo}}"`, `@a="text"`), a call with arguments (`{{foo 1}}`,
+ * `{{foo a=1}}`), a sub-expression (`{{(foo)}}`), a literal, `this.foo`,
+ * `@foo`, a path with members, a name in scope, and `{{has-block}}`.
+ */
+export function looseArgPathError(ctx: CompilerContext, attr: ASTv1.AttrNode): string | null {
+  if (!ctx.looseMode || !attr.name.startsWith('@')) return null;
+  const value = attr.value;
+  if (value.type !== 'MustacheStatement') return null;
+  if (value.params.length !== 0 || value.hash.pairs.length !== 0) return null;
+  const path = value.path;
+  if (path.type !== 'PathExpression') return null;
+  if (path.head.type !== 'VarHead' || path.tail.length > 0) return null;
+  const name = path.head.name;
+  if (name === 'has-block' || hasRealBinding(ctx, name)) return null;
+  return (
+    `You attempted to pass a path as argument (\`${attr.name}={{${name}}}\`) but ${name} was not in scope. Try:\n` +
+    `* \`${attr.name}={{this.${name}}}\` if this is meant to be a property lookup, or\n` +
+    `* \`${attr.name}={{(${name})}}\` if this is meant to invoke the resolved helper, or\n` +
+    `* \`${attr.name}={{helper "${name}"}}\` if this is meant to pass the resolved helper by value`
+  );
 }
