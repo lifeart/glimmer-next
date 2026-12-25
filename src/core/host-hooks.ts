@@ -421,6 +421,21 @@ export interface HostHooks {
    */
   eachInEntries?: (obj: object) => ReadonlyArray<[unknown, unknown]> | null | undefined;
   /**
+   * `{{#each}}` source subscription (the Ember native layer; consulted only by
+   * EMBER_NATIVE builds). Called with the source of an `{{#each}}` each time
+   * the list reads it, INSIDE the list's tracking frame, for a source that is
+   * an object — next to gxt's own reads of it (its `[]` property tag and its
+   * `length` / `size`). Whatever the hook consumes there re-syncs the rows
+   * when it changes, however the source reached the `{{#each}}`: a property
+   * read, a block param, a helper result. A host whose collections invalidate
+   * through a tag of their own consumes it here (Ember: `tagForProperty(source,
+   * '[]')` — an ArrayProxy's tag over its `content` / `arrangedContent`, which
+   * the plain `[]` tag of the proxy never follows). The rows themselves are
+   * read from the source after the frame, untracked. Without the hook: gxt's
+   * own reads only.
+   */
+  consumeEachSource?: (source: object) => void;
+  /**
    * A TRUSTING attribute value (the Ember native layer; the EMBER_NATIVE
    * compiler emits `$_trustAttr(value)` for a trusting `style={{{value}}}`,
    * Glimmer's TrustingDynamicAttribute). The hook returns the value to bind
