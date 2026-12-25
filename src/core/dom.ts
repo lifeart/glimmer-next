@@ -58,6 +58,12 @@ import {
 import { HTMLBrowserDOMApi } from '@/core/dom-api';
 import { $_argThunk, isArgThunk, argSource } from '@/core/helpers/-private';
 import {
+  ARGS_MEMO,
+  NO_ARGS_READ,
+  memoizedArg,
+  type MemoRecord,
+} from '@/core/args-memo';
+import {
   followInElement,
   followSlot,
   itemReads,
@@ -2595,6 +2601,24 @@ export function argumentOf(args: object, key: string): unknown {
     : undefined;
 }
 
+/**
+ * Ember dialect (WITH_EMBER_INTEGRATION): from now on the args object `args`
+ * evaluates the getter of an argument once per change of the cells the getter
+ * read, however often the argument is read, and every reader depends on those
+ * cells (core/args-memo.ts) — as Glimmer captures a component's arguments as
+ * references. Returns whether `args` is an args object `$_args` built; any
+ * other object is left as it is.
+ */
+export function memoizeArgs(args: object): boolean {
+  if (!WITH_EMBER_INTEGRATION) return false;
+  const record: unknown = (args as { [ARGS_RECORD]?: unknown })[ARGS_RECORD];
+  if (typeof record !== 'object' || record === null) return false;
+  if ((record as MemoRecord)[ARGS_MEMO] === undefined) {
+    (record as MemoRecord)[ARGS_MEMO] = NO_ARGS_READ;
+  }
+  return true;
+}
+
 const ArgProxyHandler: ProxyHandler<{}> = {
   get(target: Record<string, () => unknown>, prop: string | symbol) {
     if (prop in target) {
@@ -2611,6 +2635,13 @@ const ArgProxyHandler: ProxyHandler<{}> = {
       // skipped.
       if (WITH_EMBER_INTEGRATION && !isArgThunk(value)) {
         return value;
+      }
+      // Ember dialect: an args object a host asked to memoize (`memoizeArgs`).
+      if (WITH_EMBER_INTEGRATION && typeof prop === 'string') {
+        const record = target as unknown as MemoRecord;
+        if (record[ARGS_MEMO] !== undefined) {
+          return memoizedArg(record, prop, value);
+        }
       }
       return value();
     }
@@ -2690,6 +2721,17 @@ export function $_args(
               // invoke-every-getter.
               if (WITH_EMBER_INTEGRATION && !isArgThunk(value)) {
                 return value;
+              }
+              // Ember dialect: an args object a host asked to memoize.
+              if (
+                WITH_EMBER_INTEGRATION &&
+                (args as MemoRecord)[ARGS_MEMO] !== undefined
+              ) {
+                return memoizedArg(
+                  args as MemoRecord,
+                  key,
+                  value as () => unknown,
+                );
               }
               return (value as () => unknown)();
             },
