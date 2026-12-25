@@ -270,11 +270,18 @@ function subscribeReactiveCollection(value: unknown): void {
  * methods, `arrayContentDidChange`, a mutated Set / forEach-able / iterable
  * delegate, a nested `{{#each item as |x|}}` over a row's array) re-syncs the
  * rows. The tag is the same per-(obj, key) cell the host dirties.
+ *
+ * A host collection that invalidates through a tag of its own (an Ember
+ * ArrayProxy: its `[]` tag follows `content` / `arrangedContent`, the plain
+ * `[]` cell above never does) is consumed by the host's `consumeEachSource`
+ * hook, in the same frame.
  */
 export function consumeIterationTags(value: unknown): void {
   if (value === null || typeof value !== 'object') return;
   const tracker = getTracker();
   if (tracker !== null) tracker.add(tagFor(value, '[]'));
+  const consumeEachSource = HOST_HOOKS.consumeEachSource;
+  if (consumeEachSource !== undefined) consumeEachSource(value);
   if (Array.isArray(value)) {
     void value.length;
     return;
