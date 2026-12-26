@@ -885,6 +885,23 @@ function buildHelper(
   if (name === INTERNAL_HELPERS.OUTLET) {
     return B.call(SYMBOLS.OUTLET, [B.id(ctxName)], sourceRange);
   }
+  // Ember `{{mount}}` marker (EMBER_NATIVE): `$_mount([args], {named}, ctx)`,
+  // the host's function (imported from its mount module, see `usedMount`). It
+  // renders the mounted engine as a child of the enclosing render context
+  // (`ctxName`). Arguments use the native literal-or-thunk convention.
+  if (name === INTERNAL_HELPERS.MOUNT) {
+    ctx.usedMount = true;
+    const posArgs = positional.map(arg => buildNativeArg(ctx, arg, ctxName));
+    const namedProps = [];
+    for (const [key, val] of named) {
+      namedProps.push(B.prop(key, buildNativeArg(ctx, val, ctxName), false, val.sourceRange));
+    }
+    return B.call(SYMBOLS.MOUNT, [
+      B.array(posArgs),
+      namedProps.length > 0 ? B.object(namedProps) : B.emptyObject(),
+      B.id(ctxName),
+    ], sourceRange);
+  }
   // Ember loose-mode ambiguous append (EMBER_LOOSE_COMPONENTS, G11):
   // `$_looseAppend("name", [args], {named}, ctx, site, optional)` with the
   // native literal-or-thunk argument convention (like `$_maybeHelper`) and the

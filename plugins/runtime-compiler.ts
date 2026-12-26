@@ -41,7 +41,7 @@
  */
 
 import { compile as compilerCompile, type CompileOptions, type CompileResult, type AstTransform } from './compiler/index';
-import { SYMBOLS, CONSTANTS, EVENT_TYPE } from './symbols';
+import { SYMBOLS, CONSTANTS, EVENT_TYPE, MOUNT_SYMBOL } from './symbols';
 import { type Flags, defaultFlags } from './flags';
 import { buildTemplateTagFunction, templateScopeNames } from './template-wrapper';
 import { escapeBindingName } from './compiler/utils/js-utils';
@@ -362,6 +362,14 @@ export interface TemplateSource {
    * import source) — e.g. `new Function(...scopeNames, 'return ' + source)`.
    */
   scopeNames: readonly string[];
+  /**
+   * The free identifiers `source` references that are the HOST's own, not
+   * exports of gxt: `$_mount` when the template uses the Ember `{{mount}}`
+   * keyword (EMBER_NATIVE), else none. The host binds them like `scopeNames`,
+   * to its own values (an AOT module imports `$_mount` from the host's mount
+   * module instead, see the assembler's `mountRuntime`).
+   */
+  hostNames: readonly string[];
   /** The compiled body (`const roots = …`). */
   code: string;
   errors: CompileResult['errors'];
@@ -400,6 +408,7 @@ export function compileTemplateSource(
         ? ''
         : buildTemplateTagFunction(result, flags, { templateName: options.templateName }),
     scopeNames: templateScopeNames(flags),
+    hostNames: result.usedMount ? [MOUNT_SYMBOL] : [],
     code: result.code,
     errors: result.errors,
     warnings: result.warnings,

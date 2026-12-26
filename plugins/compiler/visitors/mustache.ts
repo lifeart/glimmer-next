@@ -76,8 +76,19 @@ export function visitMustache(
     (!!ctx.flags.EMBER_NATIVE || !!ctx.flags.WITH_EMBER_INTEGRATION) &&
     hasRealBinding(ctx, pathName);
 
-  // In compat mode, transform {{mount "engine-name" model=expr}} to <ember-mount> element
-  if (pathName === 'mount' && ctx.flags.IS_GLIMMER_COMPAT_MODE && !shadowsKeyword) {
+  // Ember native layer (EMBER_NATIVE): a content-position `{{mount name
+  // model=expr}}` is a call of the HOST's `$_mount` (the MOUNT marker, lowered
+  // by buildHelper), which renders the engine as a child of the enclosing
+  // context, like `{{outlet}}`. The compiled module imports `$_mount` from the
+  // host's mount module, so only a build that writes the keyword contains the
+  // host's mount code. In a value position the keyword is not one (Ember's is
+  // a statement): the name falls through to the helper path below.
+  if (pathName === 'mount' && ctx.flags.EMBER_NATIVE === true) {
+    if (!shadowsKeyword && !ctx.inAttributeValue && !ctx.inAttributeConcat) {
+      return createMount(ctx, node, range);
+    }
+  } else if (pathName === 'mount' && ctx.flags.IS_GLIMMER_COMPAT_MODE && !shadowsKeyword) {
+    // In compat mode, transform {{mount "engine-name" model=expr}} to <ember-mount> element
     return createMountElement(ctx, node, range);
   }
 
@@ -662,6 +673,32 @@ function createLooseAppend(
     hashArgs,
     range,
     pathRange
+  );
+}
+
+/**
+ * The marker for an Ember `{{mount …}}` under EMBER_NATIVE: the call's
+ * positional and named arguments, as written (the host checks their number
+ * and names). Lowered by buildHelper to `$_mount([args], {named}, ctx)`.
+ */
+function createMount(
+  ctx: CompilerContext,
+  node: ASTv1.MustacheStatement,
+  range?: SourceRange
+): SerializedValue {
+  const positional = node.params.map((param) => {
+    const result = getVisit(ctx)(ctx, param, false);
+    if (result === null) return literal(null);
+    if (typeof result === 'string') return literal(result);
+    if (isSerializedValue(result)) return result;
+    return raw(JSON.stringify(result));
+  });
+  return helper(
+    INTERNAL_HELPERS.MOUNT,
+    positional,
+    collectHashArgs(ctx, node.hash.pairs),
+    range,
+    getNodeRange(node.path)
   );
 }
 

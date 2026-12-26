@@ -1039,6 +1039,7 @@ function optimizeTextChild(
     child.kind === 'helper' &&
     (child.name === INTERNAL_HELPERS.TRUSTED_HTML ||
       child.name === INTERNAL_HELPERS.OUTLET ||
+      child.name === INTERNAL_HELPERS.MOUNT ||
       child.name === INTERNAL_HELPERS.LOOSE_APPEND)
   ) {
     return noChange;

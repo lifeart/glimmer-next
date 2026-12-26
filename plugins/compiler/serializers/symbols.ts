@@ -164,6 +164,15 @@ export const SYMBOLS = {
   // optional)` — the runtime asks the host whether `name` is a component or a
   // helper. Auto-reportable (in emittedSymbols) via SYMBOLS.
   LOOSE_APPEND: '$_looseAppend',
+  // Ember `{{mount}}` keyword (EMBER_NATIVE). The mustache visitor emits the
+  // internal `$__mount` marker below for a content-position `{{mount …}}`;
+  // buildHelper lowers it to `$_mount([args], {named}, ctx)`. `$_mount` is the
+  // HOST's function, not a gxt export: the module assembler imports it from
+  // the host's mount module (plugins/test.ts `mountRuntime`), and only into a
+  // module whose templates use the keyword (CompileResult.usedMount), so the
+  // host's mount code is in no build that never writes `{{mount}}`.
+  // Auto-reportable (in emittedSymbols) via SYMBOLS.
+  MOUNT: '$_mount',
   // Ember `{{#each-in}}` (EMBER_NATIVE, G5): the iteration source of the
   // lowered `each` — `$__eachIn(obj)` returns the object's entries as stable
   // `[key, value]` pairs. Auto-reportable (in emittedSymbols) via SYMBOLS.
@@ -346,6 +355,12 @@ export const INTERNAL_HELPERS = {
   // component, so (like OUTLET) the element visitor keeps it a child. Never a
   // real runtime import — purely a compile-time routing sentinel.
   LOOSE_APPEND: '$__looseAppend',
+  // Marker for an Ember `{{mount}}` (EMBER_NATIVE) in content position:
+  // the call's positional and named arguments. buildHelper lowers it to
+  // `$_mount([args], {named}, ctx)` (SYMBOLS.MOUNT); it renders a component,
+  // so (like OUTLET) the element visitor keeps it a child. Never a real
+  // runtime import — purely a compile-time routing sentinel.
+  MOUNT: '$__mount',
   // Marker for the `{{#each-in}}` iteration source (EMBER_NATIVE, G5):
   // positional[0] = the iterated object. buildHelper lowers it to
   // `$__eachIn(obj)` (SYMBOLS.EACH_IN). Never a real runtime import.
