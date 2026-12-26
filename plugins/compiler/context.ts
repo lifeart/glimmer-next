@@ -282,6 +282,13 @@ export interface CompilerContext {
   usedItemRefs: boolean;
 
   /**
+   * Ground truth: set by the value serializer when the template calls the
+   * host's `$_mount` (an Ember `{{mount}}` under EMBER_NATIVE), so the module
+   * assembler imports it from the host's mount module.
+   */
+  usedMount: boolean;
+
+  /**
    * Ground-truth preamble flags. Each is set to `true` by the exact
    * serializer site that emits a *free* reference to the corresponding
    * compiled-output local (the names the runtime wrapper conditionally
@@ -425,6 +432,7 @@ export function createContext(
     helperSiteCounter: 0,
     usedRecycle: false,
     usedItemRefs: false,
+    usedMount: false,
     usedArgsAlias: false,
     usedSlots: false,
     usedFw: false,

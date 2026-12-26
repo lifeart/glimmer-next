@@ -20,6 +20,7 @@ import {
   MAIN_IMPORT,
   ITEM_REFS_IMPORT,
   ITEM_REFS_SYMBOLS,
+  MOUNT_SYMBOL,
 } from './symbols';
 import {
   buildPrecompileTemplateMaker,
@@ -71,6 +72,31 @@ function withItemRefsImport(moduleCode: string, usedItemRefs: boolean): string {
   if (!usedItemRefs) return moduleCode;
   if (ITEM_REFS_IMPORT_FROM_RE.test(moduleCode)) return moduleCode;
   return `${ITEM_REFS_IMPORT_STATEMENT}\n${moduleCode}`;
+}
+
+/**
+ * Where a compiled module gets the Ember `{{mount}}` keyword's function
+ * (`$_mount`, EMBER_NATIVE) from: the host's mount module. gxt has no mount
+ * of its own, so there is no default.
+ */
+export type MountRuntime = { import: string };
+
+// The host's `$_mount`, imported from the host's mount module by a module
+// whose templates use `{{mount}}` (CompileResult.usedMount) and by no other,
+// so that module is in no build that never writes the keyword.
+function withMountImport(
+  moduleCode: string,
+  usedMount: boolean,
+  mountRuntime: MountRuntime | undefined,
+  fileName: string,
+): string {
+  if (!usedMount) return moduleCode;
+  if (mountRuntime === undefined) {
+    throw new Error(
+      `\`{{mount}}\` in ${fileName}: under EMBER_NATIVE the keyword calls the host's \`${MOUNT_SYMBOL}\`, which the compiled module imports from the host's mount module. Name that module with the compiler's \`mountRuntime: { import: '<module>' }\` option.`,
+    );
+  }
+  return `import { ${MOUNT_SYMBOL} } from ${JSON.stringify(mountRuntime.import)};\n${moduleCode}`;
 }
 
 // EMBER_NATIVE / EMBER_OUTLET: the native-layer symbols ($_tpl brand, $__tag
@@ -148,6 +174,8 @@ interface ProcessedTemplate {
   usedRecycle: boolean;
   /** Ground truth from the compiler: a list keyed by position (CompileResult.usedItemRefs). */
   usedItemRefs: boolean;
+  /** Ground truth from the compiler: a call of the host's `$_mount` (CompileResult.usedMount). */
+  usedMount: boolean;
   /**
    * Ground-truth preamble flags from the compiler (CompileResult). Each marks
    * that the compiled body actually references the corresponding wrapper local,
@@ -366,6 +394,7 @@ function processTransformedFiles(
   programResults: string[],
   originalSource: string,
   format: boolean = false,
+  mountRuntime?: MountRuntime,
 ): TransformResult {
   const txt = babelResult?.code ?? '';
 
@@ -430,6 +459,7 @@ function processTransformedFiles(
       flags: templateFlags,
       usedRecycle: result.usedRecycle,
       usedItemRefs: result.usedItemRefs,
+      usedMount: result.usedMount,
       usedArgsAlias: result.usedArgsAlias,
       usedSlots: result.usedSlots,
       usedFw: result.usedFw,
@@ -506,10 +536,16 @@ function processTransformedFiles(
   // prepended line is reflected consistently in the generated offsets.
   const anyRecycle = processedTemplates.some((template) => template.usedRecycle);
   const anyItemRefs = processedTemplates.some((template) => template.usedItemRefs);
+  const anyMount = processedTemplates.some((template) => template.usedMount);
 
   // Build final code by replacing $placeholder markers
   let src = withNativeImport(
-    withItemRefsImport(withRecycleImport(txt ?? '', anyRecycle), anyItemRefs),
+    withMountImport(
+      withItemRefsImport(withRecycleImport(txt ?? '', anyRecycle), anyItemRefs),
+      anyMount,
+      mountRuntime,
+      fileName,
+    ),
     globalFlags,
   );
   const templateInsertPositions: { start: number; end: number; templateIndex: number }[] = [];
@@ -753,6 +789,12 @@ export interface TransformOptions {
    * `resolveDecoratorRuntime` for the default).
    */
   decoratorRuntime?: DecoratorRuntime;
+  /**
+   * The host module a compiled module imports `$_mount` from when one of its
+   * templates uses the Ember `{{mount}}` keyword (EMBER_NATIVE). Without it
+   * such a module is a compile error.
+   */
+  mountRuntime?: MountRuntime;
 }
 
 export function transform(
@@ -849,6 +891,7 @@ export function transform(
         programResults,
         sourceForMaps,
         mode === 'development', // Enable formatting in dev mode
+        options.mountRuntime,
       ));
     });
   } else {
@@ -866,6 +909,7 @@ export function transform(
       programResults,
       sourceForMaps,
       mode === 'development', // Enable formatting in dev mode
+      options.mountRuntime,
     ));
   }
 }

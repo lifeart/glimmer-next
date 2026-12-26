@@ -667,6 +667,13 @@ export interface CompileResult {
    */
   readonly usedItemRefs: boolean;
   /**
+   * Ground truth: `true` when this template calls the host's `$_mount` (an
+   * Ember `{{mount}}` under EMBER_NATIVE). `$_mount` is not a gxt export: the
+   * module assembler imports it from the host's mount module, a runtime host
+   * binds it itself.
+   */
+  readonly usedMount: boolean;
+  /**
    * Ground-truth preamble flags (see CompilerContext): `true` when the
    * compiled output actually references the corresponding wrapper-injected
    * local. Consumers (the runtime compiler in plugins/runtime-compiler.ts

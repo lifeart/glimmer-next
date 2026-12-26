@@ -1,11 +1,11 @@
 import { type Plugin, type Rollup } from 'vite';
 import { Preprocessor } from 'content-tag';
-import { transform, type DecoratorRuntime } from './test';
+import { transform, type DecoratorRuntime, type MountRuntime } from './test';
 import { type Flags, defaultFlags } from './flags.ts';
 import { HMR, fixExportsForHMR, shouldHotReloadFile } from './hmr.ts';
 
 import { stripGXTDebug as stripGXTDebugPlugin } from './babel.ts';
-export type { TransformResult, DecoratorRuntime } from './test';
+export type { TransformResult, DecoratorRuntime, MountRuntime } from './test';
 
 /**
  * Babel plugin that strips gxt debug-only code. Re-exported with a plain
@@ -79,6 +79,14 @@ type Options = {
    */
   decoratorRuntime?: DecoratorRuntime;
   /**
+   * The host module a compiled module imports `$_mount` from when one of its
+   * templates uses the Ember `{{mount}}` keyword (EMBER_NATIVE):
+   * `{ import: '<module>' }`. gxt has no mount of its own, so there is no
+   * default: without the option such a module is a compile error. Only a
+   * module that uses the keyword imports it.
+   */
+  mountRuntime?: MountRuntime;
+  /**
    * G10: compile Ember `precompileTemplate(…)` call sites (`precompileTemplate`
    * imported from `@ember/template-compilation`, a static template string and
    * static options) at build time, under this plugin's flags: the template
@@ -109,8 +117,10 @@ function emberDefaultFlags(flags: Partial<Flags> | undefined): Partial<Flags> {
 export function compiler(mode: string, options: Options = {}): Plugin {
   let isLibBuild = false;
   let flags = defaultFlags();
-  const baseTransformOptions =
-    options.decoratorRuntime === undefined ? {} : { decoratorRuntime: options.decoratorRuntime };
+  const baseTransformOptions = {
+    ...(options.decoratorRuntime === undefined ? {} : { decoratorRuntime: options.decoratorRuntime }),
+    ...(options.mountRuntime === undefined ? {} : { mountRuntime: options.mountRuntime }),
+  };
   return {
     enforce: 'pre',
     name: 'glimmer-next',

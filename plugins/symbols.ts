@@ -131,6 +131,13 @@ export const RECYCLE_IMPORT = '@lifeart/gxt/recycle';
 export const ITEM_REFS_IMPORT = '@lifeart/gxt/item-references';
 export const ITEM_REFS_SYMBOLS: readonly string[] = ['$_itemRefKey'];
 
+// Ember `{{mount}}` keyword (EMBER_NATIVE): the compiler emits a call of
+// `$_mount`, a function of the HOST. It is no export of gxt: a module whose
+// templates use the keyword (CompileResult.usedMount) imports it from the
+// host's mount module (the assembler's `mountRuntime` option), so the host's
+// mount code is in no build that never writes `{{mount}}`.
+export const MOUNT_SYMBOL = '$_mount';
+
 // The compiler-emitted recycle entry points. Auto-imported from RECYCLE_IMPORT
 // (not MAIN_IMPORT) and gated on actual key="@recycle" usage in the module.
 // Ember NATIVE-layer symbols (EMBER_NATIVE compile flag): the template-function
