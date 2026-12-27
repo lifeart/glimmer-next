@@ -10,11 +10,14 @@
  *   - the control flow at the top of the block: the rows of a list and, in the
  *     Ember dialect, the branch of an `{{#if}}`. Such control flow takes the
  *     active render scope as its tree parent, which is the scope of the
- *     definition in place, not the scope the invocation is written in;
+ *     definition in place (under the Ember native runtime, the slot that
+ *     definition renders the block in), not the scope the invocation is
+ *     written in;
  *   - the modifiers of the block's elements.
  *
  * Nothing of it follows a value it read: a later change renders in the block
- * of the definition in place only.
+ * of the definition in place only. The same holds for what the definition
+ * renders itself, a list of its own template included.
  *
  * Each test runs standalone, under the Ember compat runtime constants and
  * under the Ember native runtime (constants and dynamic-content binding).
@@ -268,6 +271,44 @@ for (const mode of MODES) {
 
       root.destroy();
       expect(removed).toHaveLength(4);
+    });
+
+    test('a definition that renders a list of its own: the next definition renders whole and is destroyed whole', async () => {
+      const first = { id: 1 };
+      const second = { id: 2 };
+      const items = cell([first, second]);
+      const Row = counted('Row', '<em>r</em>');
+      const Sibling = counted('Sibling', '<i>s</i>');
+      const scope = { items, Row, Sibling };
+      const First = counted(
+        'First',
+        '<section>{{#each items.value as |item|}}<Row />{{/each}}<Sibling /></section>',
+        scope,
+      );
+      const Second = counted(
+        'Second',
+        '<article>{{#each items.value as |item|}}<Row />{{/each}}<Sibling /></article>',
+        scope,
+      );
+      const current = cell<unknown>(First);
+      const root = mount('<current.value />', { current });
+      expect(one('section')!.textContent).toBe('rrs');
+
+      current.update(Second);
+      await settle();
+      expect(all('section')).toHaveLength(0);
+      expect(one('article')!.textContent).toBe('rrs');
+      expect(count(destroyed, 'Row')).toBe(2);
+      expect(count(destroyed, 'Sibling')).toBe(1);
+
+      items.update([first, second, { id: 3 }]);
+      await settle();
+      expect(one('article')!.textContent).toBe('rrrs');
+      expect(count(made, 'Row')).toBe(5);
+
+      root.destroy();
+      expect([...destroyed].sort()).toEqual([...made].sort());
+      expect(all('article')).toHaveLength(0);
     });
 
     test('an invocation whose value never changes renders its component and its block once', async () => {
