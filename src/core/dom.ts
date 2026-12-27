@@ -1019,8 +1019,9 @@ function addProperties(
  * Reactive dynamic tag-name wrapper for `$_tag(() => tagName, ...)`
  * (the `(element this.tag)` helper). Builds the element via the normal `_DOM`
  * path with the CURRENT resolved tag-name, then watches the tag-name formula:
- * when it changes, the old element subtree is torn down and a fresh element is
- * built (re-running the children thunks) and swapped in at a stable anchor.
+ * when it changes, a fresh element is built (re-running the children thunks)
+ * and swapped in at a stable anchor, and the old element is torn down with
+ * everything that was rendered for it.
  * Returns a carrier (`RENDERED_NODES_PROPERTY`) so the caller's `renderElement`
  * positions the element + anchor like any other component output.
  */
@@ -1036,20 +1037,6 @@ function reactiveTagElement(
   // assertion for null/undefined/number/boolean tags (the throws-on-* tests).
   const tagCell = formula(() => fn(), 'reactive-element-tag');
 
-  // Build the initial element subtree at the current tag-name into its own
-  // child sub-context so a later swap can tear down exactly this element's
-  // registrations (child slots/modifiers). `_DOM` returns the element Node (or
-  // a fragment for the empty-tag no-wrapper case).
-  const buildChildCtx = () => {
-    const childCtx: any = {
-      [$args]: {},
-      [RENDERED_NODES_PROPERTY]: [] as Node[],
-      [COMPONENT_ID_PROPERTY]: cId(),
-      [RENDERING_CONTEXT_PROPERTY]: (ctx as any)[RENDERING_CONTEXT_PROPERTY] ?? null,
-    };
-    return childCtx;
-  };
-
   // Collect the top-level DOM nodes a `_DOM` result occupies. For an element it
   // is the element itself; for the empty-tag fragment it is the fragment's
   // children captured BEFORE insertion empties the fragment.
@@ -1060,10 +1047,55 @@ function reactiveTagElement(
     return [node];
   };
 
-  let childCtx = buildChildCtx();
+  // One build of the element, and the render-tree nodes it adds under `ctx`
+  // (`built`), which a swap destroys:
+  //   - a scope of its own, where `_DOM` registers the element's bindings and
+  //     modifiers. It is the active render scope while the children thunks
+  //     run, so the control flow at the top of the block they render (a list;
+  //     an `{{#if}}` in the Ember dialect), which takes the active scope as
+  //     its tree parent, is torn down with the scope;
+  //   - what the thunks add under `ctx` themselves: the slot of the block the
+  //     element wraps (`() => $_slot(…, ctx)`).
+  // A build that throws (an invalid tag name, an error in the block) takes
+  // what it added with it.
+  const ctxId = ctx[COMPONENT_ID_PROPERTY];
+  let built: ComponentLike[] = [];
+  const build = (tag: unknown): Node => {
+    const known = new Set(CHILD.get(ctxId));
+    const added = () => {
+      const nodes: ComponentLike[] = [];
+      CHILD.get(ctxId)!.forEach((id) => {
+        if (!known.has(id)) {
+          nodes.push(TREE.get(id)!);
+        }
+      });
+      return nodes;
+    };
+    const scope: any = {
+      [$args]: {},
+      [RENDERED_NODES_PROPERTY]: [] as Node[],
+      [COMPONENT_ID_PROPERTY]: cId(),
+      [RENDERING_CONTEXT_PROPERTY]: (ctx as any)[RENDERING_CONTEXT_PROPERTY] ?? null,
+    };
+    addToTree(ctx, scope);
+    let node: Node;
+    setParentContext(scope);
+    try {
+      node = _DOM(tag as any, tagProps, scope, children);
+    } catch (error) {
+      const partial = added();
+      unregisterFromParent(partial);
+      destroyElementSync(partial, false, api);
+      throw error;
+    } finally {
+      setParentContext(null);
+    }
+    built = added();
+    return node;
+  };
+
   const initialTag = tagCell.value;
-  const initialNode = _DOM(initialTag as any, tagProps, childCtx, children);
-  const initialTopNodes = topNodesOf(initialNode);
+  const initialTopNodes = topNodesOf(build(initialTag));
 
   // Carrier holds the live nodes for positioning + teardown by the caller.
   // A trailing anchor comment is the stable swap target.
@@ -1075,10 +1107,8 @@ function reactiveTagElement(
     [RENDERING_CONTEXT_PROPERTY]: null,
   };
   addToTree(ctx, carrier);
-  addToTree(carrier, childCtx);
 
   let lastTag: any = initialTag;
-  let currentChildCtx: any = childCtx;
   let currentTopNodes: Node[] = initialTopNodes;
   let firstRun = true;
 
@@ -1092,9 +1122,7 @@ function reactiveTagElement(
       return;
     }
     lastTag = value;
-    // Tear down the previous element subtree (slots/modifiers) then remove its
-    // DOM nodes.
-    const oldChildCtx = currentChildCtx;
+    const oldBuilt = built;
     const oldTopNodes = currentTopNodes;
     // Determine the live insertion point. Prefer the anchor (a stable trailing
     // comment); if it is detached (some host insertion paths drop trailing
@@ -1109,28 +1137,23 @@ function reactiveTagElement(
     }
     // Build the replacement BEFORE removing the old nodes so a build-time throw
     // (invalid tag) leaves the existing DOM intact.
-    const newChildCtx = buildChildCtx();
-    const newNode = _DOM(value as any, tagProps, newChildCtx, children);
-    const newTopNodes = topNodesOf(newNode);
-    addToTree(carrier, newChildCtx);
+    const newTopNodes = topNodesOf(build(value));
     // Insert the new nodes at the live insertion point.
     if (parent) {
       for (let i = 0; i < newTopNodes.length; i++) {
         api.insert(parent, newTopNodes[i], insertBefore);
       }
     }
-    // Remove + destroy the old subtree.
-    if (oldChildCtx) {
-      unregisterFromParent(oldChildCtx);
-      destroyElementSync(oldChildCtx, false, api);
-    }
+    // Destroy what the old build rendered (its modifiers, the block and the
+    // block's components), then remove its DOM nodes.
+    unregisterFromParent(oldBuilt);
+    destroyElementSync(oldBuilt, false, api);
     for (let i = 0; i < oldTopNodes.length; i++) {
       const n = oldTopNodes[i];
       if (api.parent(n)) {
         api.destroy(n);
       }
     }
-    currentChildCtx = newChildCtx;
     currentTopNodes = newTopNodes;
     carrier[RENDERED_NODES_PROPERTY] = [...newTopNodes, anchor];
   });
@@ -2001,10 +2024,14 @@ export function setComponentRenderErrorReporter(reporter: ComponentRenderErrorRe
   _componentRenderErrorReporter = reporter;
 }
 
+// `scope`: the render-tree node the component is rendered in, which is its
+// tree parent and the active scope while it renders; `ctx` unless the caller
+// renders it in a scope of its own (`$_dc`).
 function component(
   comp: ComponentReturnType | Component | typeof Component,
   args: Record<string, unknown>,
   ctx: Component<any> | Root,
+  scope: ComponentLike = ctx as unknown as ComponentLike,
 ) {
   let label = IS_DEV_MODE
     ? `${
@@ -2032,8 +2059,8 @@ function component(
       }
       // @ts-expect-error uniqSymbol as index
       const fw = args[$PROPS_SYMBOL] as unknown as FwType;
-      setParentContext(ctx);
-      return _component(comp, args, fw, ctx);
+      setParentContext(scope);
+      return _component(comp, args, fw, ctx, scope);
     } catch (e) {
       if (import.meta.env.SSR) {
         throw e;
@@ -2094,9 +2121,9 @@ function component(
     // Direct push/pop avoids the per-call branch inside setParentContext.
     // Construction fires once per component; the try/finally still needed
     // so a throwing user constructor doesn't unbalance the parent stack.
-    pushParentContext(ctx as unknown as ComponentLike);
+    pushParentContext(scope);
     try {
-      return _component(comp, args, fw, ctx);
+      return _component(comp, args, fw, ctx, scope);
     } finally {
       popParentContext();
     }
@@ -2108,6 +2135,7 @@ function _component(
   args: Record<string, unknown>,
   fw: FwType,
   ctx: Component<any> | Root,
+  scope: ComponentLike,
 ) {
   let startTagId = 0;
   if (IS_DEV_MODE) {
@@ -2172,7 +2200,7 @@ function _component(
     instance = new instance(args, fw);
   }
   if ($template in instance) {
-    addToTree(ctx, instance, 'from $template');
+    addToTree(scope, instance, 'from $template');
     const result = (
       instance[$template] as unknown as () => ComponentReturnType
     )(
@@ -2196,7 +2224,7 @@ function _component(
     }
     return result;
   } else if (instance) {
-    addToTree(ctx, instance, 'from !$template');
+    addToTree(scope, instance, 'from !$template');
 
     if (IS_DEV_MODE) {
       setBounds(instance);
@@ -2934,6 +2962,29 @@ export function $_dc(
   // per invocation, so a single split is correct. Standalone builds fold the
   // whole branch away.
   let splatSplitDone = false;
+  // What the definition in place rendered is destroyed when another takes its
+  // place. It is rendered in a render scope of its own, a tree child of `ctx`,
+  // which is the active scope while the component renders: the control flow
+  // at the top of the block the invocation passes (a list; an `{{#if}}` in the
+  // Ember dialect), which takes the active scope as its tree parent, belongs
+  // to that scope, and is torn down with it. Rendered in `ctx`, it would stay,
+  // with the components of its rows and branches, until `ctx` is destroyed,
+  // and follow what it read. An invocation whose value never changes renders
+  // in `ctx`.
+  let scope: ComponentLike | null = null;
+  const render = (value: any) => {
+    if (_cmp.isConst) {
+      return component(value, args, ctx);
+    }
+    scope = {
+      [$args]: {},
+      [RENDERED_NODES_PROPERTY]: [],
+      [COMPONENT_ID_PROPERTY]: cId(),
+      [RENDERING_CONTEXT_PROPERTY]: (ctx as any)[RENDERING_CONTEXT_PROPERTY] ?? null,
+    } as unknown as ComponentLike;
+    addToTree(ctx as unknown as ComponentLike, scope);
+    return component(value, args, ctx, scope);
+  };
   const destructor = opcodeFor(_cmp, (value: any) => {
     if (EMBER_NATIVE && (value === null || value === undefined)) {
       // Ember native layer: a nullish dynamic component renders nothing
@@ -2977,16 +3028,28 @@ export function $_dc(
         : api.comment();
       const parent = api.parent(target!)!;
       api.insert(parent, newTarget, target);
+      const outgoing = scope;
       unregisterFromParent(result);
       destroyElementSync(result, false, api);
       // The outgoing placeholder was popped off the destroyed result, so its
       // teardown left it in the DOM — one stray anchor per swap. Remove it.
       api.destroy(target!);
-      result = component(value, args, ctx);
-      result![RENDERED_NODES_PROPERTY].push(newTarget!);
-      renderElement(api, ctx, parent, result, newTarget!);
+      try {
+        result = render(value);
+        result![RENDERED_NODES_PROPERTY].push(newTarget!);
+        renderElement(api, ctx, parent, result, newTarget!);
+      } finally {
+        // The scope of the outgoing definition, with what its block created
+        // in it. It goes once the incoming definition is rendered (the order
+        // of `reactiveTagElement`), so the incoming render takes none of the
+        // tree ids the outgoing scope releases.
+        if (outgoing !== null) {
+          unregisterFromParent(outgoing);
+          destroyElementSync(outgoing, false, api);
+        }
+      }
     } else {
-      result = component(value, args, ctx);
+      result = render(value);
     }
   });
   if (!_cmp.isConst) {
