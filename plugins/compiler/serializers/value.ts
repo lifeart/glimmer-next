@@ -9,7 +9,7 @@ import type { CompilerContext } from '../context';
 import { addError, recordLooseBuiltin } from '../context';
 import type { LetWriteSource, SerializedValue, SourceRange, PathValue } from '../types';
 import { path } from '../types';
-import { SYMBOLS, INTERNAL_HELPERS, getBuiltInHelperSymbol } from './symbols';
+import { SYMBOLS, INTERNAL_HELPERS, KEYWORD_HELPERS, getBuiltInHelperSymbol } from './symbols';
 import {
   B,
   serializeJS,
@@ -977,6 +977,19 @@ function buildHelper(
       LOCAL_FW: SYMBOLS.LOCAL_FW,
       LOCAL_SLOTS: SYMBOLS.LOCAL_SLOTS,
     }, sourceRange);
+  }
+
+  // Ember keyword helpers (EMBER_KEYWORDS): a free `readonly` / `unbound` is
+  // a call of the host's helper (`(mut …)` is lowered by its visitor,
+  // visitors/keywords.ts). The name is known from here on, so the call takes
+  // the helper-manager path below, without the compat `unbound` wrapper.
+  if (
+    ctx.flags.EMBER_KEYWORDS === true &&
+    (name === 'readonly' || name === 'unbound') &&
+    !ctx.scopeTracker.hasBinding(name)
+  ) {
+    name = name === 'readonly' ? KEYWORD_HELPERS.READONLY : KEYWORD_HELPERS.UNBOUND;
+    ctx.usedKeywords.add(name);
   }
 
   // Handle @arg-prefixed helper names (helper passed as argument)

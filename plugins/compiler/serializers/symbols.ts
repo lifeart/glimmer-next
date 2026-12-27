@@ -323,6 +323,35 @@ export const EVENT_TYPE = {
 } as const;
 
 /**
+ * The host's keyword helpers (EMBER_KEYWORDS): what a free `mut`, `readonly`
+ * or `unbound` calls (visitors/keywords.ts, serializers/value.ts buildHelper).
+ * They are no exports of gxt, so they are not in SYMBOLS: a module whose
+ * templates use one imports it from the host's keyword module
+ * (CompileResult.usedKeywords, plugins/test.ts `keywordRuntime`).
+ */
+export const KEYWORD_HELPERS = {
+  // `(mut path)` as a value, with a getter of the path.
+  MUT: '$_mut',
+  // `(mut path)` as the first argument of `fn`, with a getter of the path.
+  SET: '$_set',
+  // `(mut path)` as a value, with an object and a key.
+  MUT_GET: '$_mutGet',
+  // `(mut path)` as the first argument of `fn`, with an object and a key.
+  SET_GET: '$_setGet',
+  READONLY: '$_readonly',
+  UNBOUND: '$_unbound',
+} as const;
+
+/**
+ * `used`, the keyword helpers a template calls, as CompileResult.usedKeywords
+ * lists them: in the order of KEYWORD_HELPERS, whatever the order of the
+ * calls.
+ */
+export function usedKeywordHelpers(used: ReadonlySet<string>): string[] {
+  return Object.values(KEYWORD_HELPERS).filter((name) => used.has(name));
+}
+
+/**
  * Internal helper names used by the compiler.
  * These are not runtime symbols and are intercepted during serialization.
  */
