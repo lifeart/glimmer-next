@@ -87,7 +87,8 @@ export function releaseId(id: number): void {
  * node (`{{#if}}` / `{{#each}}`) the compiler passed `ctx` for (the component's
  * `this`). The ACTIVE parent context wins when it is `ctx` or a descendant of
  * it — a block wrapper inside the component (a nested block, whose teardown
- * must cascade) — but NOT when it is an ancestor: while a component's template
+ * must cascade), or the slot another component renders a block of this one in
+ * (`createSlot`) — but NOT when it is an ancestor: while a component's template
  * body runs, the active parent is still the INVOKER (`component()` pushed it),
  * and adopting it would hang the component's top-level blocks off its caller
  * (the debug render tree would show them as the caller's children, and they
