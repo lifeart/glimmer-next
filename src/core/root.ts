@@ -140,7 +140,12 @@ export function resolveRenderable(
       if (native || WITH_EMBER_INTEGRATION) stashInitialContent(f, componentProps);
       return f;
     } else {
-      // looks like a component
+      // A render-tree node (a component, a slot, a list): rendered once, as it
+      // is. Nothing follows the formula, so it is released: left subscribed,
+      // every change of a cell read while the node was created would call
+      // `child` again and create a second node that is never inserted and
+      // lives until its parent is destroyed.
+      f.destroy();
       return componentProps;
     }
   }

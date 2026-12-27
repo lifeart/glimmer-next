@@ -1019,8 +1019,9 @@ function addProperties(
  * Reactive dynamic tag-name wrapper for `$_tag(() => tagName, ...)`
  * (the `(element this.tag)` helper). Builds the element via the normal `_DOM`
  * path with the CURRENT resolved tag-name, then watches the tag-name formula:
- * when it changes, the old element subtree is torn down and a fresh element is
- * built (re-running the children thunks) and swapped in at a stable anchor.
+ * when it changes, a fresh element is built (re-running the children thunks)
+ * and swapped in at a stable anchor, and the old element is torn down with
+ * everything that was rendered for it.
  * Returns a carrier (`RENDERED_NODES_PROPERTY`) so the caller's `renderElement`
  * positions the element + anchor like any other component output.
  */
@@ -1036,20 +1037,6 @@ function reactiveTagElement(
   // assertion for null/undefined/number/boolean tags (the throws-on-* tests).
   const tagCell = formula(() => fn(), 'reactive-element-tag');
 
-  // Build the initial element subtree at the current tag-name into its own
-  // child sub-context so a later swap can tear down exactly this element's
-  // registrations (child slots/modifiers). `_DOM` returns the element Node (or
-  // a fragment for the empty-tag no-wrapper case).
-  const buildChildCtx = () => {
-    const childCtx: any = {
-      [$args]: {},
-      [RENDERED_NODES_PROPERTY]: [] as Node[],
-      [COMPONENT_ID_PROPERTY]: cId(),
-      [RENDERING_CONTEXT_PROPERTY]: (ctx as any)[RENDERING_CONTEXT_PROPERTY] ?? null,
-    };
-    return childCtx;
-  };
-
   // Collect the top-level DOM nodes a `_DOM` result occupies. For an element it
   // is the element itself; for the empty-tag fragment it is the fragment's
   // children captured BEFORE insertion empties the fragment.
@@ -1060,10 +1047,55 @@ function reactiveTagElement(
     return [node];
   };
 
-  let childCtx = buildChildCtx();
+  // One build of the element, and the render-tree nodes it adds under `ctx`
+  // (`built`), which a swap destroys:
+  //   - a scope of its own, where `_DOM` registers the element's bindings and
+  //     modifiers. It is the active render scope while the children thunks
+  //     run, so the control flow at the top of the block they render (a list;
+  //     an `{{#if}}` in the Ember dialect), which takes the active scope as
+  //     its tree parent, is torn down with the scope;
+  //   - what the thunks add under `ctx` themselves: the slot of the block the
+  //     element wraps (`() => $_slot(…, ctx)`).
+  // A build that throws (an invalid tag name, an error in the block) takes
+  // what it added with it.
+  const ctxId = ctx[COMPONENT_ID_PROPERTY];
+  let built: ComponentLike[] = [];
+  const build = (tag: unknown): Node => {
+    const known = new Set(CHILD.get(ctxId));
+    const added = () => {
+      const nodes: ComponentLike[] = [];
+      CHILD.get(ctxId)!.forEach((id) => {
+        if (!known.has(id)) {
+          nodes.push(TREE.get(id)!);
+        }
+      });
+      return nodes;
+    };
+    const scope: any = {
+      [$args]: {},
+      [RENDERED_NODES_PROPERTY]: [] as Node[],
+      [COMPONENT_ID_PROPERTY]: cId(),
+      [RENDERING_CONTEXT_PROPERTY]: (ctx as any)[RENDERING_CONTEXT_PROPERTY] ?? null,
+    };
+    addToTree(ctx, scope);
+    let node: Node;
+    setParentContext(scope);
+    try {
+      node = _DOM(tag as any, tagProps, scope, children);
+    } catch (error) {
+      const partial = added();
+      unregisterFromParent(partial);
+      destroyElementSync(partial, false, api);
+      throw error;
+    } finally {
+      setParentContext(null);
+    }
+    built = added();
+    return node;
+  };
+
   const initialTag = tagCell.value;
-  const initialNode = _DOM(initialTag as any, tagProps, childCtx, children);
-  const initialTopNodes = topNodesOf(initialNode);
+  const initialTopNodes = topNodesOf(build(initialTag));
 
   // Carrier holds the live nodes for positioning + teardown by the caller.
   // A trailing anchor comment is the stable swap target.
@@ -1075,10 +1107,8 @@ function reactiveTagElement(
     [RENDERING_CONTEXT_PROPERTY]: null,
   };
   addToTree(ctx, carrier);
-  addToTree(carrier, childCtx);
 
   let lastTag: any = initialTag;
-  let currentChildCtx: any = childCtx;
   let currentTopNodes: Node[] = initialTopNodes;
   let firstRun = true;
 
@@ -1092,9 +1122,7 @@ function reactiveTagElement(
       return;
     }
     lastTag = value;
-    // Tear down the previous element subtree (slots/modifiers) then remove its
-    // DOM nodes.
-    const oldChildCtx = currentChildCtx;
+    const oldBuilt = built;
     const oldTopNodes = currentTopNodes;
     // Determine the live insertion point. Prefer the anchor (a stable trailing
     // comment); if it is detached (some host insertion paths drop trailing
@@ -1109,28 +1137,23 @@ function reactiveTagElement(
     }
     // Build the replacement BEFORE removing the old nodes so a build-time throw
     // (invalid tag) leaves the existing DOM intact.
-    const newChildCtx = buildChildCtx();
-    const newNode = _DOM(value as any, tagProps, newChildCtx, children);
-    const newTopNodes = topNodesOf(newNode);
-    addToTree(carrier, newChildCtx);
+    const newTopNodes = topNodesOf(build(value));
     // Insert the new nodes at the live insertion point.
     if (parent) {
       for (let i = 0; i < newTopNodes.length; i++) {
         api.insert(parent, newTopNodes[i], insertBefore);
       }
     }
-    // Remove + destroy the old subtree.
-    if (oldChildCtx) {
-      unregisterFromParent(oldChildCtx);
-      destroyElementSync(oldChildCtx, false, api);
-    }
+    // Destroy what the old build rendered (its modifiers, the block and the
+    // block's components), then remove its DOM nodes.
+    unregisterFromParent(oldBuilt);
+    destroyElementSync(oldBuilt, false, api);
     for (let i = 0; i < oldTopNodes.length; i++) {
       const n = oldTopNodes[i];
       if (api.parent(n)) {
         api.destroy(n);
       }
     }
-    currentChildCtx = newChildCtx;
     currentTopNodes = newTopNodes;
     carrier[RENDERED_NODES_PROPERTY] = [...newTopNodes, anchor];
   });
