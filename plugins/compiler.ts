@@ -1,11 +1,11 @@
 import { type Plugin, type Rollup } from 'vite';
 import { Preprocessor } from 'content-tag';
-import { transform, type DecoratorRuntime, type MountRuntime } from './test';
+import { transform, type DecoratorRuntime, type KeywordRuntime, type MountRuntime } from './test';
 import { type Flags, defaultFlags } from './flags.ts';
 import { HMR, fixExportsForHMR, shouldHotReloadFile } from './hmr.ts';
 
 import { stripGXTDebug as stripGXTDebugPlugin } from './babel.ts';
-export type { TransformResult, DecoratorRuntime, MountRuntime } from './test';
+export type { TransformResult, DecoratorRuntime, KeywordRuntime, MountRuntime } from './test';
 
 /**
  * Babel plugin that strips gxt debug-only code. Re-exported with a plain
@@ -87,6 +87,14 @@ type Options = {
    */
   mountRuntime?: MountRuntime;
   /**
+   * The host module a compiled module imports Ember's keyword helpers from
+   * when one of its templates calls `mut`, `readonly` or `unbound`
+   * (EMBER_KEYWORDS): `{ import: '<module>' }`. gxt has none of them, so
+   * there is no default: without the option such a module is a compile
+   * error. Only a module that calls a keyword imports it.
+   */
+  keywordRuntime?: KeywordRuntime;
+  /**
    * G10: compile Ember `precompileTemplate(…)` call sites (`precompileTemplate`
    * imported from `@ember/template-compilation`, a static template string and
    * static options) at build time, under this plugin's flags: the template
@@ -120,6 +128,7 @@ export function compiler(mode: string, options: Options = {}): Plugin {
   const baseTransformOptions = {
     ...(options.decoratorRuntime === undefined ? {} : { decoratorRuntime: options.decoratorRuntime }),
     ...(options.mountRuntime === undefined ? {} : { mountRuntime: options.mountRuntime }),
+    ...(options.keywordRuntime === undefined ? {} : { keywordRuntime: options.keywordRuntime }),
   };
   return {
     enforce: 'pre',

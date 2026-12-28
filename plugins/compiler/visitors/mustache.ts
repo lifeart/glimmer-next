@@ -13,6 +13,7 @@ import { blockSlotName } from '../utils/js-utils';
 import { INTERNAL_HELPERS } from '../serializers/symbols';
 import { addError } from '../context';
 import { isLooseAppend, looseFreePathError } from './loose';
+import { isKeywordHelper, visitArgument, visitMut } from './keywords';
 
 /**
  * Get the visit function from context.
@@ -112,6 +113,13 @@ export function visitMustache(
     } else {
       return createComponentElement(ctx, node, range);
     }
+  }
+
+  // Ember keyword helpers (EMBER_KEYWORDS): a free `{{mut …}}` is a call of
+  // the host's helper (visitors/keywords.ts).
+  if (pathName === 'mut' && isKeywordHelper(ctx, 'mut')) {
+    const mutValue = visitMut(ctx, node, getVisit(ctx));
+    return wrap ? getter(mutValue, range) : mutValue;
   }
 
   // In compat mode, transform {{mut (get obj key)}} → {{__mutGet obj key}}
@@ -838,8 +846,10 @@ function visitHelperMustache(
   const pathName = getPathExpressionString(pathExpr);
 
   // Collect positional args
-  const positional = node.params.map((param) => {
-    const result = getVisit(ctx)(ctx, param, false);
+  const positional = node.params.map((param, index) => {
+    const result = visitArgument(ctx, pathName, index, param, () =>
+      getVisit(ctx)(ctx, param, false)
+    );
     if (result === null) return literal(null);
     if (typeof result === 'string') return literal(result);
     if (isSerializedValue(result)) return result;

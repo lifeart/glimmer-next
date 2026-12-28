@@ -99,6 +99,31 @@ function withMountImport(
   return `import { ${MOUNT_SYMBOL} } from ${JSON.stringify(mountRuntime.import)};\n${moduleCode}`;
 }
 
+/**
+ * Where a compiled module gets Ember's keyword helpers (`$_mut`, `$_set`,
+ * `$_mutGet`, `$_setGet`, `$_readonly`, `$_unbound`, EMBER_KEYWORDS) from:
+ * the host's keyword module. gxt has none of them, so there is no default.
+ */
+export type KeywordRuntime = { import: string };
+
+// The host's keyword helpers, imported from the host's keyword module by a
+// module whose templates call them (CompileResult.usedKeywords) and by no
+// other, so that module is in no build that writes none of the keywords.
+function withKeywordImport(
+  moduleCode: string,
+  usedKeywords: readonly string[],
+  keywordRuntime: KeywordRuntime | undefined,
+  fileName: string,
+): string {
+  if (usedKeywords.length === 0) return moduleCode;
+  if (keywordRuntime === undefined) {
+    throw new Error(
+      `A keyword helper (\`mut\`, \`readonly\`, \`unbound\`) in ${fileName}: under EMBER_KEYWORDS it calls the host's \`${usedKeywords.join('`, `')}\`, which the compiled module imports from the host's keyword module. Name that module with the compiler's \`keywordRuntime: { import: '<module>' }\` option.`,
+    );
+  }
+  return `import { ${usedKeywords.join(', ')} } from ${JSON.stringify(keywordRuntime.import)};\n${moduleCode}`;
+}
+
 // EMBER_NATIVE / EMBER_OUTLET: the native-layer symbols ($_tpl brand, $__tag
 // tap, $_outlet) are not part of the always-on barrel auto-import (babel.ts
 // imports Object.values(SYMBOLS)), so flag-off output stays byte-identical.
@@ -176,6 +201,8 @@ interface ProcessedTemplate {
   usedItemRefs: boolean;
   /** Ground truth from the compiler: a call of the host's `$_mount` (CompileResult.usedMount). */
   usedMount: boolean;
+  /** Ground truth from the compiler: the host's keyword helpers it calls (CompileResult.usedKeywords). */
+  usedKeywords: readonly string[];
   /**
    * Ground-truth preamble flags from the compiler (CompileResult). Each marks
    * that the compiled body actually references the corresponding wrapper local,
@@ -395,6 +422,7 @@ function processTransformedFiles(
   originalSource: string,
   format: boolean = false,
   mountRuntime?: MountRuntime,
+  keywordRuntime?: KeywordRuntime,
 ): TransformResult {
   const txt = babelResult?.code ?? '';
 
@@ -460,6 +488,7 @@ function processTransformedFiles(
       usedRecycle: result.usedRecycle,
       usedItemRefs: result.usedItemRefs,
       usedMount: result.usedMount,
+      usedKeywords: result.usedKeywords,
       usedArgsAlias: result.usedArgsAlias,
       usedSlots: result.usedSlots,
       usedFw: result.usedFw,
@@ -537,13 +566,21 @@ function processTransformedFiles(
   const anyRecycle = processedTemplates.some((template) => template.usedRecycle);
   const anyItemRefs = processedTemplates.some((template) => template.usedItemRefs);
   const anyMount = processedTemplates.some((template) => template.usedMount);
+  const keywords = [
+    ...new Set(processedTemplates.flatMap((template) => template.usedKeywords)),
+  ].sort();
 
   // Build final code by replacing $placeholder markers
   let src = withNativeImport(
-    withMountImport(
-      withItemRefsImport(withRecycleImport(txt ?? '', anyRecycle), anyItemRefs),
-      anyMount,
-      mountRuntime,
+    withKeywordImport(
+      withMountImport(
+        withItemRefsImport(withRecycleImport(txt ?? '', anyRecycle), anyItemRefs),
+        anyMount,
+        mountRuntime,
+        fileName,
+      ),
+      keywords,
+      keywordRuntime,
       fileName,
     ),
     globalFlags,
@@ -795,6 +832,12 @@ export interface TransformOptions {
    * such a module is a compile error.
    */
   mountRuntime?: MountRuntime;
+  /**
+   * The host module a compiled module imports Ember's keyword helpers from
+   * when one of its templates calls `mut`, `readonly` or `unbound`
+   * (EMBER_KEYWORDS). Without it such a module is a compile error.
+   */
+  keywordRuntime?: KeywordRuntime;
 }
 
 export function transform(
@@ -892,6 +935,7 @@ export function transform(
         sourceForMaps,
         mode === 'development', // Enable formatting in dev mode
         options.mountRuntime,
+        options.keywordRuntime,
       ));
     });
   } else {
@@ -910,6 +954,7 @@ export function transform(
       sourceForMaps,
       mode === 'development', // Enable formatting in dev mode
       options.mountRuntime,
+      options.keywordRuntime,
     ));
   }
 }

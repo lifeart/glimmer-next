@@ -188,6 +188,14 @@ export interface CompilerFlags {
    * keeps compat and standalone output byte-identical. See plugins/flags.ts.
    */
   readonly EMBER_EACH_IN?: boolean;
+  /**
+   * Ember keyword helpers (a host opt-in). When true, a free `mut`,
+   * `readonly` or `unbound` is a call of a helper of the host (`$_mut` /
+   * `$_set` / `$_mutGet` / `$_setGet`, `$_readonly`, `$_unbound`), named in
+   * `CompileResult.usedKeywords`. Off (default) keeps compat, native and
+   * standalone output byte-identical. See plugins/flags.ts.
+   */
+  readonly EMBER_KEYWORDS?: boolean;
 }
 
 /**
@@ -224,6 +232,7 @@ export const DEFAULT_FLAGS: CompilerFlags = Object.freeze({
   EMBER_ARG_LABELS: false, // source paths of helper / modifier arguments (host opt-in, debug)
   EMBER_TEMPLATE_ORDER: false, // $_eager(() => …) content read in template order (host opt-in)
   EMBER_EACH_IN: false, // {{#each-in}} -> each over $__eachIn(obj, key) (host opt-in)
+  EMBER_KEYWORDS: false, // free mut / readonly / unbound -> the host's keyword helpers (host opt-in)
 });
 
 /**
@@ -673,6 +682,14 @@ export interface CompileResult {
    * binds it itself.
    */
   readonly usedMount: boolean;
+  /**
+   * Ground truth: the host's keyword helpers this template calls
+   * (EMBER_KEYWORDS: `$_mut`, `$_set`, `$_mutGet`, `$_setGet`, `$_readonly`,
+   * `$_unbound`), in this order; empty without the flag.
+   * They are no exports of gxt: the module assembler imports them from the
+   * host's keyword module, a runtime host binds them itself.
+   */
+  readonly usedKeywords: readonly string[];
   /**
    * Ground-truth preamble flags (see CompilerContext): `true` when the
    * compiled output actually references the corresponding wrapper-injected

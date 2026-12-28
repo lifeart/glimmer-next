@@ -173,6 +173,32 @@ export type Flags = {
   // `$__eachIn` is auto-imported only under this flag (or EMBER_NATIVE);
   // standalone and compat output are byte-identical when off.
   EMBER_EACH_IN: boolean;
+  // Ember keyword helpers `mut`, `readonly` and `unbound` (the Ember native
+  // layer). Compile-time only, emission-affecting, default off. A free
+  // keyword (one that no binding of the template shadows) is a call of a
+  // helper of the HOST, through `$_maybeHelper(<helper>, [args], {named}, ctx,
+  // site)` like any helper call:
+  //   - `(readonly value)` → `$_readonly`, `(unbound value)` → `$_unbound`
+  //     (without the compat build's `globalThis.__gxtUnboundEval` wrapper);
+  //   - `(mut path)` → `$_mut` with a getter of the path and the path's text,
+  //     for a path that starts at `this` or at an argument, and for what is
+  //     no path; `$_mutGet` with an object and a key, for `(mut (get object
+  //     key))` and for a path that starts at a variable (a block parameter, a
+  //     `{{#let}}` binding, a variable of the JavaScript scope);
+  //   - where `(mut path)` is the first argument of `fn` (the keyword, or a
+  //     binding named `fn`): `$_set` and `$_setGet`, with the same arguments.
+  //     Glimmer's `(mut path)` is a reference that reads the path and that
+  //     `fn` invokes to set it; a call site has one value, so the host has a
+  //     helper for each.
+  // The six names are no exports of gxt. A module whose templates use one
+  // imports it from the host's keyword module (the assembler's
+  // `keywordRuntime` option), so that module is in no build that writes none
+  // of the keywords; a runtime host gets the names in
+  // `TemplateSource.hostNames`. In a template compiled with `strictMode: true`
+  // the keywords are in scope. Without the flag the output is unchanged: the
+  // names `"mut"`, `"__mutGet"`, `"readonly"` and `"unbound"`, which a host
+  // resolves by name.
+  EMBER_KEYWORDS: boolean;
   // Ember template-function brand (the Ember compat build; EMBER_NATIVE
   // implies it). Compile-time only, emission-affecting, default off: a
   // template-only template (`const X = <template>…</template>`,
@@ -216,6 +242,7 @@ export function defaultFlags() {
     EMBER_ARG_LABELS: false,
     EMBER_TEMPLATE_ORDER: false,
     EMBER_EACH_IN: false,
+    EMBER_KEYWORDS: false,
     EMBER_TEMPLATE_BRAND: false,
   } as Flags;
 }

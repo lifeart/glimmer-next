@@ -289,6 +289,20 @@ export interface CompilerContext {
   usedMount: boolean;
 
   /**
+   * Ground truth: the host's keyword helpers the template calls
+   * (EMBER_KEYWORDS, visitors/keywords.ts), so the module assembler imports
+   * them from the host's keyword module.
+   */
+  usedKeywords: Set<string>;
+
+  /**
+   * EMBER_KEYWORDS: the first argument of the `fn` call whose arguments are
+   * being visited, or null. A `(mut path)` that is this node is the function
+   * `fn` calls, not the value of the path (visitors/keywords.ts).
+   */
+  fnCallback: object | null;
+
+  /**
    * Ground-truth preamble flags. Each is set to `true` by the exact
    * serializer site that emits a *free* reference to the corresponding
    * compiled-output local (the names the runtime wrapper conditionally
@@ -433,6 +447,8 @@ export function createContext(
     usedRecycle: false,
     usedItemRefs: false,
     usedMount: false,
+    usedKeywords: new Set(),
+    fnCallback: null,
     usedArgsAlias: false,
     usedSlots: false,
     usedFw: false,

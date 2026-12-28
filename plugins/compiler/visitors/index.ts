@@ -23,6 +23,7 @@ import { visitText, dropsWhitespaceText } from './text';
 import { visitMustache } from './mustache';
 import { visitBlock } from './block';
 import { visitElement } from './element';
+import { isKeywordHelper, visitArgument, visitMut } from './keywords';
 import { INTERNAL_HELPERS } from '../serializers/symbols';
 
 /**
@@ -187,6 +188,13 @@ function visitSubExpression(
   const name = getPathExpressionString(node.path);
   const range = getNodeRange(node);
 
+  // Ember keyword helpers (EMBER_KEYWORDS): a free `(mut …)` is a call of the
+  // host's helper (visitors/keywords.ts).
+  if (name === 'mut' && isKeywordHelper(ctx, 'mut')) {
+    const mutValue = visitMut(ctx, node, visit);
+    return wrap ? getter(mutValue, range) : mutValue;
+  }
+
   // In compat mode, transform (mut (get obj key)) → (__mutGet obj key)
   // This enables two-way binding with dynamic property paths.
   if (ctx.flags.IS_GLIMMER_COMPAT_MODE && name === 'mut' && node.params.length === 1) {
@@ -326,7 +334,7 @@ function visitSubExpression(
         return literal(headName, getNodeRange(param));
       }
     }
-    const result = visit(ctx, param, false);
+    const result = visitArgument(ctx, name, idx, param, () => visit(ctx, param, false));
     if (result === null) return literal(null);
     if (typeof result === 'string') return literal(result);
     if (isSerializedValue(result)) return result;

@@ -104,6 +104,7 @@ import { createContext, initializeVisitors, setSerializeChildFunction, type Comp
 import { visit, visitChildren, setSourceForRanges } from './visitors';
 import { usesGlimmerText } from './visitors/text';
 import { serialize, buildChildren, B, serializeJS } from './serializers';
+import { usedKeywordHelpers } from './serializers/symbols';
 import { generateSourceMap, appendInlineSourceMap } from './sourcemap';
 import { enrichError, lineColumnToOffset, determineErrorCode, type ParseError } from './errors';
 
@@ -207,6 +208,7 @@ export function compile(
       usedRecycle: ctx.usedRecycle,
       usedItemRefs: ctx.usedItemRefs,
       usedMount: ctx.usedMount,
+      usedKeywords: usedKeywordHelpers(ctx.usedKeywords),
       usedArgsAlias: ctx.usedArgsAlias,
       usedSlots: ctx.usedSlots,
       usedFw: ctx.usedFw,
@@ -359,6 +361,7 @@ export function compile(
       usedRecycle: ctx.usedRecycle,
       usedItemRefs: ctx.usedItemRefs,
       usedMount: ctx.usedMount,
+      usedKeywords: usedKeywordHelpers(ctx.usedKeywords),
       usedArgsAlias: ctx.usedArgsAlias,
       usedSlots: ctx.usedSlots,
       usedFw: ctx.usedFw,

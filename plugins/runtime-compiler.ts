@@ -365,9 +365,11 @@ export interface TemplateSource {
   /**
    * The free identifiers `source` references that are the HOST's own, not
    * exports of gxt: `$_mount` when the template uses the Ember `{{mount}}`
-   * keyword (EMBER_NATIVE), else none. The host binds them like `scopeNames`,
-   * to its own values (an AOT module imports `$_mount` from the host's mount
-   * module instead, see the assembler's `mountRuntime`).
+   * keyword (EMBER_NATIVE), and the keyword helpers it calls (EMBER_KEYWORDS:
+   * `$_mut`, `$_set`, `$_mutGet`, `$_setGet`, `$_readonly`, `$_unbound`), else
+   * none. The host binds them like `scopeNames`, to its own values (an AOT
+   * module imports them from the host's mount and keyword modules instead,
+   * see the assembler's `mountRuntime` and `keywordRuntime`).
    */
   hostNames: readonly string[];
   /** The compiled body (`const roots = …`). */
@@ -408,7 +410,7 @@ export function compileTemplateSource(
         ? ''
         : buildTemplateTagFunction(result, flags, { templateName: options.templateName }),
     scopeNames: templateScopeNames(flags),
-    hostNames: result.usedMount ? [MOUNT_SYMBOL] : [],
+    hostNames: [...(result.usedMount ? [MOUNT_SYMBOL] : []), ...result.usedKeywords],
     code: result.code,
     errors: result.errors,
     warnings: result.warnings,
