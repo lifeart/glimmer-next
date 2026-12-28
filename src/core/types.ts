@@ -20,6 +20,9 @@ export const ADDED_TO_TREE_FLAG = Symbol('addedToTree');
 // re-parse trusted HTML against a now-known table-/select-family parent so the
 // browser's contextual parser (implicit `<tbody>`, contextual `<td>`) applies.
 export const MOUNT_REPARSE_HOOK = Symbol('mount-reparse');
+// On the render node an `{{#in-element}}` block renders in (the Ember native
+// runtime gives the block a node of its own): the block's destination.
+export const IN_ELEMENT_DESTINATION = Symbol('in-element');
 
 // ============================================
 // Core Types

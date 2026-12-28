@@ -19,9 +19,15 @@
  * ({{#if}} / {{#each}} / yield) and the render Root as component nodes — there
  * is no separate outlet / route-template / engine / modifier node kind in
  * GXT's tree (those are Ember-routing / Glimmer-VM constructs GXT does not
- * own). The emitted `type` is therefore always `'component'`; the node `name`
+ * own). The emitted `type` is therefore `'component'`; the node `name`
  * carries the `'if'` / `'each'` / `'yield'` distinction. This matches exactly
  * what the Ember Inspector has always received from GXT.
+ *
+ * The one node of another type is the scope an `{{#in-element}}` block renders
+ * in under the Ember native runtime (dom.ts `$_inElement`): Glimmer's
+ * `'keyword'` node named `in-element`, with the destination as its positional
+ * argument, `insertBefore` (when given) as its named argument, the block's
+ * nodes in the destination as its bounds and what the block renders below it.
  */
 import {
   $args,
@@ -35,6 +41,7 @@ import {
   TREE,
   type ComponentLike,
 } from '../shared';
+import { IN_ELEMENT_DESTINATION } from '../types';
 import { IfCondition } from '../control-flow/if';
 import { HOST_HOOKS } from '../host-hooks';
 import { isNativeRuntime } from '../native-content';
@@ -337,6 +344,13 @@ export function componentToRenderTree(
     children.length = 0;
   }
 
+  // The scope of an `{{#in-element}}` block (Ember native runtime).
+  const destination = anyComponent[IN_ELEMENT_DESTINATION];
+  if (destination) {
+    componentName = 'in-element';
+    positional.push(destination);
+  }
+
   // Build a PLAIN, resolved named-args object. The Ember shape expects a
   // serializable map (deep-equal-able) — not a lazy getter — and we must never
   // mutate the live component args, so copy into a fresh object.
@@ -358,7 +372,7 @@ export function componentToRenderTree(
 
   return {
     id: String(component[COMPONENT_ID_PROPERTY]),
-    type: 'component',
+    type: destination ? 'keyword' : 'component',
     name: componentName,
     args: { positional, named },
     instance: component,
