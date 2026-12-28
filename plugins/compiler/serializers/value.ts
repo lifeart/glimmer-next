@@ -1358,6 +1358,12 @@ export function brandArgGetter(ctx: CompilerContext, valueExpr: JSExpression): J
   return valueExpr;
 }
 
+// Ember's keyword helpers that the compiler has no built-in for. A strict-mode
+// template calls them without importing them (Ember's own compiler gives the
+// template the helper), so they are not free names there: the host resolves
+// them by name, as it does for a template that is not explicitly strict.
+const EMBER_KEYWORD_HELPERS: ReadonlySet<string> = new Set(['neq', 'gt', 'gte', 'lt', 'lte']);
+
 /**
  * Build a maybe helper call.
  * For unknown helpers: passes the name as a string and adds scope key for resolution.
@@ -1407,7 +1413,7 @@ function buildMaybeHelper(
     : B.string(name, nameRange);
   if (!resolvedRef) {
     ctx.emissionReport.maybeHelperNames.add(name);
-    if (ctx.strictMode) {
+    if (ctx.strictMode && !EMBER_KEYWORD_HELPERS.has(name)) {
       // Glimmer strict mode: no resolver — a free name is not in scope.
       addError(
         ctx,
