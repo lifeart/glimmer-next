@@ -24,7 +24,12 @@ import {
 import { TREE, CHILD, PARENT, cId } from './tree';
 import { isPrimitive, isEmpty, isArray } from './shared';
 import { provideContext, ROOT_CONTEXT } from './context';
-import { contentBinding, nativeDeepFnValue, stashInitialContent } from './native-content';
+import {
+  contentBinding,
+  isNativeRuntime,
+  nativeDeepFnValue,
+  stashInitialContent,
+} from './native-content';
 
 type RenderableType = Node | string | number | { [RENDERED_NODES_PROPERTY]: unknown[] };
 
@@ -70,10 +75,23 @@ export function createRoot(document?: Document): Root {
  * A non-text content value the native dynamic-content binding renders: not a
  * primitive / nullish, and not a gxt renderable (a component instance or a
  * renderable array, which keep their historic static rendering).
+ *
+ * Under the Ember native runtime an array of primitives is such a value too:
+ * it is data, not a renderable array, and the binding renders it as Glimmer
+ * does, as its text (`String(["a", 1])` is `a,1`).
  */
 function isNativeContentValue(value: unknown): boolean {
-  if (isPrimitive(value) || isEmpty(value) || isArray(value)) return false;
+  if (isPrimitive(value) || isEmpty(value)) return false;
+  if (isArray(value)) return isNativeRuntime() && isDataArray(value);
   if (typeof value === 'object' && RENDERED_NODES_PROPERTY in (value as object)) return false;
+  return true;
+}
+
+function isDataArray(value: unknown[]): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const item = value[i];
+    if (!isPrimitive(item) && !isEmpty(item)) return false;
+  }
   return true;
 }
 

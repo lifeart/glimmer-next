@@ -258,6 +258,38 @@ describe('Ember native runtime', () => {
       expect(reads).toBe(1);
     });
 
+    test('an array of primitives is text, as Glimmer renders it (`String(value)`)', async () => {
+      const self = { v: ['foo', 123] as unknown };
+      render(withSelf(compileNative('<p>[{{this.v}}]</p>'), self));
+      const p = () => fixture.container.querySelector('p')!;
+      expect(p().innerHTML).toBe('[foo,123]');
+      await set(self, 'v', ['bar', 456, true]);
+      expect(p().innerHTML).toBe('[bar,456,true]');
+      await set(self, 'v', []);
+      expect(p().innerHTML).toBe('[]');
+      await set(self, 'v', [null, 'a', undefined]);
+      expect(p().innerHTML).toBe('[,a,]');
+      await set(self, 'v', 'text');
+      expect(p().innerHTML).toBe('[text]');
+      await set(self, 'v', ['x', 'y']);
+      expect(p().innerHTML).toBe('[x,y]');
+    });
+
+    test('a constant array of primitives is text too (a block param, a value of the scope)', () => {
+      const pair = ['foo', 123];
+      render(compileNative('<p>{{pair}}</p>', { pair }));
+      expect(fixture.container.querySelector('p')!.innerHTML).toBe('foo,123');
+      const self = { entries: [['a', 1], ['b', 2]] };
+      render(
+        withSelf(
+          compileNative('<ul>{{#each this.entries as |entry index|}}<li>{{index}}.{{entry}}</li>{{/each}}</ul>'),
+          self,
+        ),
+      );
+      const rows = Array.from(fixture.container.querySelectorAll('li'), (li) => li.textContent);
+      expect(rows).toEqual(['0.a,1', '1.b,2']);
+    });
+
     test('a fragment value renders its children; text again removes them', async () => {
       const self = { v: 'a' as unknown };
       render(withSelf(compileNative('<p>[{{this.v}}]</p>'), self));
