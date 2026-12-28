@@ -403,6 +403,17 @@ describe('Ember native runtime', () => {
     });
   });
 
+  describe('a literal condition', () => {
+    test('`null` and `undefined` are constants: the {{else}} block renders', () => {
+      render(
+        compileNative(
+          '{{#if null}}NOPE{{else}}YUP{{/if}}|{{#if undefined}}NOPE{{else}}YUP{{/if}}|{{#unless null}}YUP{{/unless}}|{{#if 1}}YUP{{/if}}',
+        ),
+      );
+      expect(fixture.container.textContent).toBe('YUP|YUP|YUP|YUP');
+    });
+  });
+
   describe('{{#in-element}} at mount', () => {
     test('a destination created by the same render is found', () => {
       const getEl = (id: string) => fixture.container.querySelector(`#${id}`);
