@@ -972,7 +972,17 @@ export class BasicListComponent<T extends { id: number }> {
           // proxy reference → the formula is const → the each would freeze on
           // in-place mutation.
           subscribeReactiveCollection(v);
-          if (EMBER_NATIVE) consumeIterationTags(v);
+          if (EMBER_NATIVE) {
+            consumeIterationTags(v);
+            // Glimmer builds the iterator inside the list reference's tracking
+            // frame: what an iterable reads while it is iterated (a custom
+            // `[Symbol.iterator]`, a `forEach`) invalidates the list. So an
+            // iterable that is not an array is iterated here, not when the
+            // rows are synced.
+            if (v !== null && typeof v === 'object' && !isArray(v)) {
+              return normalizeIterableValue<T>(v);
+            }
+          }
           return v;
         }, 'list tag');
         registerDestructor(ctx, () => {
