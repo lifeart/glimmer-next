@@ -531,6 +531,12 @@ export class BasicListComponent<T extends { id: number }> {
    * allocating a replacement empty Set on every fast cleanup.
    */
   protected detachTreeChildren(): void {
+    // A destroyed list has no child-id set left (`addToTree`'s cleanup took
+    // it), and the tree may have handed its id to another node since: the
+    // part of an async teardown that runs after the cascade which destroyed
+    // the list (`syncList([])` in the list's destructor) must leave that
+    // node's children alone.
+    if (isDestroyed(this)) return;
     CHILD.delete(this[COMPONENT_ID_PROPERTY]);
   }
   /**
@@ -2496,15 +2502,17 @@ export class AsyncListComponent<
         const childSet = CHILD.get(this[COMPONENT_ID_PROPERTY]);
         for (const rowCtx of rowCtxMap.values()) {
           const rowId = rowCtx[COMPONENT_ID_PROPERTY];
+          // A row ctx the cascade destroyed is out of the tree, and its id may
+          // be another node's by now: only one destroyed here is detached.
           if (!isDestroyed(rowCtx as object)) {
             promises.push(
               destroyElement(rowCtx as unknown as ComponentLike, true, this.api),
             );
+            CHILD.delete(rowId);
+            TREE.delete(rowId);
+            PARENT.delete(rowId);
+            if (childSet !== undefined) childSet.delete(rowId);
           }
-          CHILD.delete(rowId);
-          TREE.delete(rowId);
-          PARENT.delete(rowId);
-          if (childSet !== undefined) childSet.delete(rowId);
         }
         rowCtxMap.clear();
       }
@@ -2742,14 +2750,15 @@ export class AsyncListComponent<
       rowCtxMap!.delete(key);
       const childSet = CHILD.get(this[COMPONENT_ID_PROPERTY]);
       // Skip if a concurrent parent cascade already tore this ctx down — the
-      // re-destroy is idempotent but trips the dev double-destroy detector.
+      // re-destroy is idempotent but trips the dev double-destroy detector,
+      // and the ctx is out of the tree: its id may be another node's by now.
       if (!isDestroyed(rowCtx as object)) {
         await destroyElement(rowCtx as unknown as ComponentLike, false, this.api);
+        CHILD.delete(rowId);
+        TREE.delete(rowId);
+        PARENT.delete(rowId);
+        if (childSet !== undefined) childSet.delete(rowId);
       }
-      CHILD.delete(rowId);
-      TREE.delete(rowId);
-      PARENT.delete(rowId);
-      if (childSet !== undefined) childSet.delete(rowId);
     }
     if (!isDestroyed(row as object)) {
       await destroyElement(row as ComponentLike, false, this.api);

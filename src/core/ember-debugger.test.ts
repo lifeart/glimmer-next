@@ -44,7 +44,7 @@ describe('Ember {{debugger}}: emission', () => {
 
   test('block params, and an inner binding shadows an outer one', () => {
     expect(code('{{#each this.items as |item i|}}{{debugger}}{{/each}}', COMPAT)).toContain(
-      'locals: { item: () => item, i: () => i }',
+      'locals: { item: () => item, i: () => i.value }',
     );
     expect(code('<Foo as |x|>{{#let 2 as |x|}}{{debugger}}{{/let}}</Foo>', COMPAT, ['Foo'])).toContain(
       'locals: { x: () => x }',

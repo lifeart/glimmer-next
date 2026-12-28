@@ -2360,7 +2360,31 @@ function createSlot(
       }
     });
   }
-  const elements = value ? value(...[slotContext, ...paramsArray]) : [];
+  let elements: ReturnType<Slots[string]> = [];
+  if (value) {
+    if (EMBER_NATIVE) {
+      // Under the Ember native runtime the slot is the active render scope
+      // while its block renders, like every other block scope (an `{{#if}}`
+      // branch, a list row, a block wrapper). The control flow at the top of
+      // the block (`{{#if}}` / `{{#each}}`, which the compiler hands the
+      // component whose template holds the block) takes the active scope as
+      // its tree parent when that scope is below the component
+      // (`nativeTreeParent`): it belongs to the slot, beside the components
+      // of the block, which are created in it. Without this the active scope
+      // is the one the yielding component was invoked in, and the block's
+      // control flow hangs beside that component: the render tree lists its
+      // content outside the component that renders it, and a context the
+      // component provides does not reach it.
+      pushParentContext(slotContext as unknown as ComponentLike);
+      try {
+        elements = value(...[slotContext, ...paramsArray]);
+      } finally {
+        popParentContext();
+      }
+    } else {
+      elements = value(...[slotContext, ...paramsArray]);
+    }
+  }
   if (paramReferences !== null) {
     for (const reference of paramReferences) tracker!.delete(reference);
   }
@@ -2969,8 +2993,9 @@ export function $_dc(
   // Ember dialect), which takes the active scope as its tree parent, belongs
   // to that scope, and is torn down with it. Rendered in `ctx`, it would stay,
   // with the components of its rows and branches, until `ctx` is destroyed,
-  // and follow what it read. An invocation whose value never changes renders
-  // in `ctx`.
+  // and follow what it read. (Under the Ember native runtime it belongs to
+  // the slot the component renders the block in, and goes with the
+  // component.) An invocation whose value never changes renders in `ctx`.
   let scope: ComponentLike | null = null;
   const render = (value: any) => {
     if (_cmp.isConst) {
