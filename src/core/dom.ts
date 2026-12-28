@@ -95,6 +95,7 @@ import {
   type ContentKind,
 } from './native-content';
 import { SVGProvider, HTMLProvider, MathMLProvider } from './provider';
+import { NS_HTML } from './namespaces';
 import { IfCondition, type IfFunction } from './control-flow/if';
 
 // Import and re-export tracking functions
@@ -3325,20 +3326,76 @@ function resolveTrustedHtml(getter: unknown): string {
   }
 }
 
-// Parse `html` into a detached list of DOM nodes using the correct contextual
-// parent so table-/select-family descendants survive. When `parent` is a
-// reparse-context tag we parse against a scratch of that same tag (the browser
-// applies its contextual parser rules — e.g. injecting `<tbody>`). Otherwise we
-// parse against a `<template>` element, whose "template contents" parsing keeps
-// `<tr>`/`<td>`/`<option>` alive even without a table ancestor (a plain `<div>`
-// scratch would strip them). The returned nodes are detached and ready to be
+// The elements an HTML parser keeps only inside a table: parsed with no parent
+// (against a `<template>`) they survive, in a parent that is no table context
+// the browser drops their tags.
+const HTML_TABLE_CONTENT_TAGS = new Set<string>([
+  'td',
+  'th',
+  'tr',
+  'tbody',
+  'thead',
+  'tfoot',
+  'caption',
+  'col',
+  'colgroup',
+]);
+
+// The scratch element trusted HTML is parsed in, so that the browser applies
+// the parser rules of the place the HTML goes to:
+//   - a table-/select-family parent: an element of the same tag (the parser
+//     injects `<tbody>`, keeps `<tr>` / `<td>` / `<option>`);
+//   - an SVG or MathML parent: an element of the parent's namespace and name,
+//     so the content is of that namespace (and the content of a
+//     `<foreignObject>` is HTML);
+//   - under the Ember native runtime any other HTML parent too, as Glimmer
+//     parses trusted HTML in its parent: a `<td>` in a `<div>` loses its tag;
+//   - otherwise, and while the parent is not known, a `<template>`, whose
+//     "template contents" parsing keeps `<tr>` / `<td>` / `<option>` alive
+//     without a table ancestor.
+function trustedHtmlContext(api: DOMApi, parent: Element | null): HTMLElement {
+  if (parent !== null && parent.tagName) {
+    const namespace = parent.namespaceURI;
+    if (namespace != null && namespace !== NS_HTML) {
+      return parent.ownerDocument.createElementNS(
+        namespace,
+        parent.localName,
+      ) as unknown as HTMLElement;
+    }
+    const tag = parent.tagName.toLowerCase();
+    if (HTML_REPARSE_CONTEXT_TAGS.has(tag)) {
+      return api.element(tag) as unknown as HTMLElement;
+    }
+    // (Not an element of a custom element's tag, whose constructor would run.)
+    if (isNativeRuntime() && tag !== 'template' && tag.indexOf('-') === -1) {
+      return parent.ownerDocument.createElement(tag);
+    }
+  }
+  return api.element('template') as unknown as HTMLElement;
+}
+
+// Whether trusted HTML that was parsed with no parent (`nodes`) parses
+// differently in `parent`, see `trustedHtmlContext`.
+function needsContextualParse(parent: Element, nodes: Node[]): boolean {
+  const tag = parent.tagName ? parent.tagName.toLowerCase() : '';
+  if (HTML_REPARSE_CONTEXT_TAGS.has(tag)) return true;
+  const namespace = parent.namespaceURI;
+  if (namespace != null && namespace !== NS_HTML) return true;
+  if (isNativeRuntime()) {
+    for (let i = 0; i < nodes.length; i++) {
+      const name = (nodes[i] as Element).localName;
+      if (name !== undefined && HTML_TABLE_CONTENT_TAGS.has(name)) return true;
+    }
+  }
+  return false;
+}
+
+// Parse `html` into a detached list of DOM nodes, in the context of `parent`
+// (`trustedHtmlContext`). The returned nodes are detached and ready to be
 // moved into the live parent.
 function parseTrustedHtml(api: DOMApi, html: string, parent: Element | null): Node[] {
   if (!html) return [];
-  const contextTag =
-    parent && (parent as Element).tagName ? (parent as Element).tagName.toLowerCase() : '';
-  const useContext = contextTag !== '' && HTML_REPARSE_CONTEXT_TAGS.has(contextTag);
-  const scratch = api.element(useContext ? contextTag : 'template') as unknown as HTMLElement;
+  const scratch = trustedHtmlContext(api, parent);
   try {
     scratch.innerHTML = html;
   } catch {
@@ -3439,10 +3496,7 @@ export function $_html(getter: unknown, ctx: any): any {
   carrier[MOUNT_REPARSE_HOOK] = () => {
     const parent = api.parent(endAnchor) as Element | null;
     if (parent === null || parent === lastParent) return;
-    const contextTag = (parent as Element).tagName
-      ? (parent as Element).tagName.toLowerCase()
-      : '';
-    if (!HTML_REPARSE_CONTEXT_TAGS.has(contextTag)) return;
+    if (!needsContextualParse(parent, contentNodes)) return;
     renderInto(lastHtml, parent);
   };
 
