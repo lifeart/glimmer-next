@@ -88,6 +88,57 @@ function isComponentBlock(ctx: CompilerContext, node: ASTv1.BlockStatement): boo
 }
 
 /**
+ * The children of a component invoked with a block: the block's body, or,
+ * when the block has an `{{else}}` branch, the body and the branch as the
+ * named slots `:default` and `:inverse`, so that the runtime sees
+ * `slots.inverse` (`(has-block "inverse")`, `{{yield to="inverse"}}`).
+ * `buildSlots` emits only named slots when any exist, hence the `:default`
+ * wrapper. The inverse block is visited in a scope frame of its own.
+ */
+function withInverseBlock(
+  ctx: CompilerContext,
+  node: ASTv1.BlockStatement,
+  defaultChildren: HBSChild[],
+  blockParams: string[],
+  blockParamRanges: ReturnType<typeof getBlockParamRanges>
+): HBSChild[] {
+  if (!node.inverse?.body) return defaultChildren;
+
+  const inverseBlockParams = node.inverse.blockParams ?? [];
+  ctx.scopeTracker.enterScope('component-inverse');
+  for (const param of inverseBlockParams) {
+    warnOnReservedBinding(ctx, param);
+    ctx.scopeTracker.addBinding(param, { kind: 'block-param', name: param });
+  }
+  const inverseChildren = getVisitChildren(ctx)(ctx, node.inverse.body);
+  ctx.scopeTracker.exitScope();
+
+  const isStable = (child: HBSChild) => typeof child === 'string' || isHBSNode(child);
+  const slot = (
+    tag: string,
+    children: HBSChild[],
+    params: string[],
+    ranges: ReturnType<typeof getBlockParamRanges>
+  ): HBSNode => ({
+    _nodeType: 'element',
+    tag,
+    attributes: [],
+    properties: [],
+    events: [],
+    children,
+    blockParams: params,
+    blockParamRanges: ranges ?? undefined,
+    selfClosing: false,
+    hasStableChild: children.some(isStable),
+  });
+
+  return [
+    slot(':default', defaultChildren, blockParams, blockParamRanges),
+    slot(':inverse', inverseChildren, inverseBlockParams, null),
+  ];
+}
+
+/**
  * Convert a block-mode component invocation to an HBSNode.
  * This reuses the existing angle-bracket component serialization pipeline.
  */
@@ -173,58 +224,7 @@ function convertComponentBlock(
   // Exit the default-block scope, restoring any shadowed outer bindings.
   ctx.scopeTracker.exitScope();
 
-  // Visit inverse ({{else}} branch) if present. The inverse block has its own
-  // (usually empty) block params; we emit it as a synthesized `:inverse` named
-  // slot so the runtime sees `slots.inverse` and `(has-block 'inverse')` works.
-  let inverseSlotNode: HBSNode | null = null;
-  if (node.inverse?.body) {
-    const inverseBlockParams = node.inverse.blockParams ?? [];
-    ctx.scopeTracker.enterScope('component-inverse');
-    for (const param of inverseBlockParams) {
-      warnOnReservedBinding(ctx, param);
-      ctx.scopeTracker.addBinding(param, { kind: 'block-param', name: param });
-    }
-    const inverseChildren = getVisitChildren(ctx)(ctx, node.inverse.body);
-    ctx.scopeTracker.exitScope();
-    inverseSlotNode = {
-      _nodeType: 'element',
-      tag: ':inverse',
-      attributes: [],
-      properties: [],
-      events: [],
-      children: inverseChildren,
-      blockParams: inverseBlockParams,
-      blockParamRanges: undefined,
-      selfClosing: false,
-      hasStableChild: inverseChildren.some(
-        (child) => typeof child === 'string' || isHBSNode(child)
-      ),
-    };
-  }
-
-  // If we have an inverse slot, wrap the default children in a synthesized
-  // `:default` named slot so buildSlots (which emits ONLY named slots when any
-  // exist) still receives the default block body.
-  let children: HBSChild[];
-  if (inverseSlotNode) {
-    const defaultSlotNode: HBSNode = {
-      _nodeType: 'element',
-      tag: ':default',
-      attributes: [],
-      properties: [],
-      events: [],
-      children: defaultChildren,
-      blockParams,
-      blockParamRanges: blockParamRanges ?? undefined,
-      selfClosing: false,
-      hasStableChild: defaultChildren.some(
-        (child) => typeof child === 'string' || isHBSNode(child)
-      ),
-    };
-    children = [defaultSlotNode, inverseSlotNode];
-  } else {
-    children = defaultChildren;
-  }
+  const children = withInverseBlock(ctx, node, defaultChildren, blockParams, blockParamRanges);
 
   // Check for stable children (text or element nodes)
   const hasStable = children.some(
@@ -316,10 +316,14 @@ function convertComponentHelperBlock(
   }
 
   // Visit children
-  const children = getVisitChildren(ctx)(ctx, node.program.body);
+  const defaultChildren = getVisitChildren(ctx)(ctx, node.program.body);
 
   // Exit block scope, restoring outer bindings.
   ctx.scopeTracker.exitScope();
+
+  // `{{#component x}}…{{else}}…{{/component}}`: the `{{else}}` branch is the
+  // component's inverse block, as for `{{#x}}…{{else}}…{{/x}}`.
+  const children = withInverseBlock(ctx, node, defaultChildren, blockParams, blockParamRanges);
 
   const hasStable = children.some(
     (child) => typeof child === 'string' || isHBSNode(child)

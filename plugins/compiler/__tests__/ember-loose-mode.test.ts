@@ -207,6 +207,34 @@ describe('positional arguments of a curly component by name', () => {
   });
 });
 
+describe('the {{else}} branch of a component block is its inverse block', () => {
+  const FORMS = [
+    '{{#foo-bar}}a{{else}}b{{/foo-bar}}',
+    '{{#component "foo-bar"}}a{{else}}b{{/component}}',
+    '{{#component this.name}}a{{else}}b{{/component}}',
+  ];
+
+  test('the block and the branch are the slots `default` and `inverse`', () => {
+    for (const tpl of FORMS) {
+      const code = loose(tpl);
+      expect(code, tpl).toMatch(/\bdefault: /);
+      expect(code, tpl).toMatch(/\binverse: /);
+    }
+  });
+
+  test('a block without the branch has no `inverse` slot', () => {
+    for (const tpl of FORMS) {
+      expect(loose(tpl.replace('{{else}}b', '')), tpl).not.toMatch(/\binverse: /);
+    }
+  });
+
+  test('the branch of {{#component value}} takes its own block params', () => {
+    const code = loose('{{#component this.name as |v|}}{{v}}{{else}}b{{/component}}');
+    expect(code).toMatch(/\bdefault: \(ctx\d+, v\) =>/);
+    expect(code).toMatch(/\binverse: /);
+  });
+});
+
 describe('ambiguous append: $_looseAppend', () => {
   test('a free name with no arguments is optional', () => {
     expect(loose('{{foo-bar}}')).toContain('$_looseAppend("foo-bar", [], {}, this, 0, true)');
