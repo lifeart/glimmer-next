@@ -38,6 +38,15 @@ const RECYCLE_KEY = '@recycle';
 const POSITIONAL_KEY = '@index';
 const EACH_IN_KEY = '@each-in';
 
+// The prefix of the key of a list whose rows are keyed by a property of their
+// item AND built with a reference to it (mirror ITEM_KEY_PREFIX in
+// src/core/control-flow/list.ts): `key="id"` is emitted as `@item:id` under
+// EMBER_NATIVE. Such a row is kept when its list gets another object with the
+// same key (a data reload), and Glimmer updates the item reference of a kept
+// row: the row's bindings read the item through the reference, so they
+// re-render in place for the new object.
+const ITEM_KEY_PREFIX = '@item:';
+
 // Forward declarations - set from index.ts to avoid circular dependency
 let buildChildrenExprs: (ctx: CompilerContext, children: readonly HBSChild[], ctxName: string, rendered?: boolean) => JSExpression[];
 let nextCtxName: (ctx: CompilerContext) => string;
@@ -264,7 +273,15 @@ function buildEach(
   const eachKey = normalizeEachKey(ctx, control);
   // How the body reads the block params of a row built with a reference to
   // its item, or null for a row built with the item.
-  const itemReads = itemReferenceReads(eachKey, paramNames, eachInParams);
+  // Ember native: a list keyed by a property of its items (`key="id"`; not
+  // `@identity`, whose kept row cannot stand for another item, nor a
+  // `@`-keyword key) builds its rows with a reference to their item too.
+  const keyedByProperty =
+    ctx.flags.EMBER_NATIVE === true &&
+    eachInParams === undefined &&
+    eachKey !== null &&
+    eachKey[0] !== '@';
+  const itemReads = itemReferenceReads(eachKey, paramNames, eachInParams, keyedByProperty);
 
   // Choose sync or async each.
   // PR https://github.com/lifeart/glimmer-next/pull/212: previously this
@@ -354,10 +371,11 @@ function buildEach(
   // code byte-identical to not having the fast path. `key="@recycle"` rows
   // render against per-row state objects, not raw items — keep them on the
   // compiled-callback path.
-  // Nor positional rows, which are built with a reference to their item (the
-  // runtime builds them with the compiled callback).
+  // Nor positional rows and the rows of a list keyed by a property under
+  // EMBER_NATIVE, which are built with a reference to their item (the runtime
+  // builds them with the compiled callback).
   const staticBlockParts =
-    isRecycled || eachInParams !== undefined || eachKey === POSITIONAL_KEY
+    isRecycled || eachInParams !== undefined || eachKey === POSITIONAL_KEY || keyedByProperty
       ? null
       : extractStaticBlock(control);
   let blockDefExpr: JSExpression | null = null;
@@ -410,12 +428,17 @@ function buildEach(
   // needed it. A build whose templates key no list by position and render no
   // each-in does not carry it. (A template compiled at runtime still gets it
   // from the runtime compiler's `setupGlobalScope`.)
-  const followsItems = eachKey === POSITIONAL_KEY || eachKey === EACH_IN_KEY;
+  // So does a list keyed by a property under EMBER_NATIVE, whose key gets the
+  // prefix that tells the runtime its rows read their item through a reference.
+  const followsItems =
+    eachKey === POSITIONAL_KEY || eachKey === EACH_IN_KEY || keyedByProperty;
   if (followsItems) ctx.usedItemRefs = true;
   const keyArg = eachKey === null
     ? B.nil()
     : followsItems
-      ? B.call(B.id(SYMBOLS.ITEM_REF_KEY), [B.string(eachKey)])
+      ? B.call(B.id(SYMBOLS.ITEM_REF_KEY), [
+          B.string(keyedByProperty ? ITEM_KEY_PREFIX + eachKey : eachKey),
+        ])
       : B.string(eachKey);
 
   // Build inverse (else) branch if present
@@ -497,8 +520,10 @@ function normalizeEachKey(
 }
 
 /**
- * The rows of a list keyed by `POSITIONAL_KEY` or `EACH_IN_KEY` are built with
- * a reference to their item: how the body reads each block param through it,
+ * The rows of a list keyed by `POSITIONAL_KEY` or `EACH_IN_KEY`, and under
+ * EMBER_NATIVE those of a list keyed by a property (`keyedByProperty`), are
+ * built with a reference to their item: how the body reads each block param
+ * through it,
  * as a map from the param's emitted name to the expression that reads it —
  * the positional item `item` as `item.value`, the `{{#each-in}}` key and
  * value as `$__entry_ctxN.value[0]` / `[1]`. Null for any other list, and
@@ -507,7 +532,8 @@ function normalizeEachKey(
 function itemReferenceReads(
   eachKey: string | null,
   paramNames: readonly string[],
-  eachInParams: readonly string[] | undefined
+  eachInParams: readonly string[] | undefined,
+  keyedByProperty = false
 ): ReadonlyMap<string, string> | null {
   const reads = new Map<string, string>();
   if (eachInParams !== undefined && eachKey === EACH_IN_KEY) {
@@ -515,7 +541,7 @@ function itemReferenceReads(
     eachInParams.forEach((param, i) => {
       reads.set(escapeBindingName(param), `${entry}.value[${i}]`);
     });
-  } else if (eachInParams === undefined && eachKey === POSITIONAL_KEY) {
+  } else if (eachInParams === undefined && (eachKey === POSITIONAL_KEY || keyedByProperty)) {
     const item = paramNames[0]!;
     if (item !== '$noop') {
       const name = escapeBindingName(item);

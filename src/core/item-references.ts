@@ -44,7 +44,9 @@ import {
 } from './item-reference-runtime';
 
 // The keys of the lists whose rows are built with a reference to their item
-// (list.ts `POSITIONAL_KEY` / `EACH_IN_KEY`).
+// (list.ts `POSITIONAL_KEY` / `EACH_IN_KEY`); any other key is a property of
+// the item (list.ts `ITEM_KEY_PREFIX`).
+const POSITIONAL_KEY = '@index';
 const EACH_IN_KEY = '@each-in';
 
 /**
@@ -86,13 +88,17 @@ function sameEachInEntry(a: unknown, b: unknown): boolean {
  * gets the entry's current key and value. Kept as an array, and handled by
  * plain functions, so that a minifier shortens every name.
  */
-type ListRefs = [Map<string, ItemReference<unknown>>, unknown[], boolean];
+type ListRefs = [Map<string, ItemReference<unknown>>, unknown[], boolean, boolean];
 const REFS = 0;
 const PENDING = 1;
 const EACH_IN = 2;
+// Whether the rows are keyed by position. (The rows of a list keyed by a
+// property are neither positional nor each-in rows: the list keys them, and
+// their `index` follows the position of their item.)
+const POSITIONAL = 3;
 
 function createRowRefs(key: string): RowRefs {
-  const rows: ListRefs = [new Map(), [], key === EACH_IN_KEY];
+  const rows: ListRefs = [new Map(), [], key === EACH_IN_KEY, key === POSITIONAL_KEY];
   return rows;
 }
 
@@ -152,7 +158,7 @@ function rowsForget(rows: RowRefs, key?: string): void {
 }
 
 function rowIndex(rows: RowRefs, position: number) {
-  if ((rows as ListRefs)[EACH_IN]) return null;
+  if (!(rows as ListRefs)[POSITIONAL]) return null;
   return formula(
     () => position,
     IS_DEV_MODE ? `each.index[@index:${position}]` : undefined,
