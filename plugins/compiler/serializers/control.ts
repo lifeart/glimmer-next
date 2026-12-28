@@ -9,11 +9,8 @@ import type { CompilerContext } from '../context';
 import type {
   HBSControlExpression,
   HBSChild,
-  HBSNode,
   LetWriteSource,
-  SerializedValue,
 } from '../types';
-import { isHBSControlExpression, isHBSNode, isSerializedValue } from '../types';
 import { SYMBOLS } from './symbols';
 import { buildValue, buildPathExpression, letWriteSourceOf } from './value';
 import {
@@ -331,16 +328,22 @@ function buildEach(
       !isRecycled &&
       hasStableChildAmidStaticText(control.children));
 
-  // Detect at compile time whether the body actually reads `index`. When
-  // false, we can let the runtime skip allocating a per-row reactive
-  // index formula (saves a MergedCell + closure capture per item — a
-  // measurable win on Krausest-scale lists).
-  const indexParamName = paramNames[1] ?? '$index';
-  const hasIndex = childrenUseIndex(control.children, indexParamName);
+  // How the body reads the row's index: through the index cell the runtime
+  // hands a row whose list asks for one (`hasIndex`). Null when the block
+  // declares no index param (`as |item|`, an `{{#each-in}}`).
+  const indexReads = indexCellReads(control, paramNames);
 
-  // Build the callback body with index replacement
+  // Build the callback body, its reads of the index made reads of that cell.
   // Pass all param names so they can be tracked as known bindings during serialization
-  const bodyExpr = buildEachBody(ctx, control.children, newCtxName, paramNames, hasStable, isRecycled, eachInParams, itemReads);
+  const { expr: bodyExpr, readsIndex } = buildEachBody(ctx, control.children, newCtxName, paramNames, hasStable, isRecycled, eachInParams, itemReads, indexReads);
+
+  // Whether the emitted body reads the index, wherever it does: as content, in
+  // an attribute or an argument, as a `{{yield}}` param, as the value of a
+  // `{{#let}}`. Only then does the runtime allocate a per-row reactive index
+  // formula; every other list gets the row's position as a number (saves a
+  // MergedCell + closure capture per item — a measurable win on
+  // Krausest-scale lists).
+  let hasIndex = readsIndex;
 
   // Static-block fast path (RESEARCH_LIST_TRACKING_OPTIMIZATION.md §2.A1/§4):
   // when the body is a single qualifying inline element, ALSO emit a
@@ -370,15 +373,10 @@ function buildEach(
         isEachIndex: i === 1,
       });
     });
-    let valueExprs = buildStaticBlockValueExprs(ctx, staticBlockParts, newCtxName);
+    const builtValueExprs = buildStaticBlockValueExprs(ctx, staticBlockParts, newCtxName);
     ctx.scopeTracker.exitScope();
-    if (hasIndex) {
-      // References to a reserved-word index param are emitted escaped, so the
-      // index→`.value` rewrite must target the escaped name.
-      valueExprs = valueExprs.map((expr) =>
-        replaceIndexRefsInExpr(expr, escapeBindingName(indexParamName))
-      );
-    }
+    const valueExprs = readThroughIndexCell(builtValueExprs, indexReads);
+    if (valueExprs !== builtValueExprs) hasIndex = true;
     blockDefExpr = buildStaticBlockDefExpr(staticBlockParts);
     blockValuesExpr = B.arrow(
       [...paramNames.map((name) => escapeBindingName(name)), newCtxName],
@@ -528,7 +526,45 @@ function itemReferenceReads(
 }
 
 /**
- * Build the each callback body with proper index handling.
+ * The index param of an `{{#each … as |item index|}}` block, as a map from its
+ * emitted name to the expression that reads it in a row that gets its index as
+ * a cell (`index` → `index.value`). Null when the block declares none: the
+ * placeholder name of the callback's second param is never read.
+ */
+function indexCellReads(
+  control: HBSControlExpression,
+  paramNames: readonly string[]
+): ReadonlyMap<string, string> | null {
+  if (control.eachInParams !== undefined || control.blockParams.length < 2) return null;
+  // A reserved-word param is emitted under its escaped name.
+  const name = escapeBindingName(paramNames[1]!);
+  return new Map([[name, `${name}.value`]]);
+}
+
+/**
+ * `exprs` with every read of the row's index made a read of the index cell —
+ * `exprs` itself when none of them reads it. The emitted code is what is
+ * searched (`replaceBindingRefs`), so a read counts wherever the template
+ * makes it, and a block param or `{{#let}}` binding of the same name inside
+ * the row shadows the index for its own scope.
+ */
+function readThroughIndexCell(
+  exprs: JSExpression[],
+  indexReads: ReadonlyMap<string, string> | null
+): JSExpression[] {
+  if (indexReads === null) return exprs;
+  let changed = false;
+  const next = exprs.map((expr) => {
+    const rewritten = replaceBindingRefs(expr, indexReads);
+    if (rewritten !== expr) changed = true;
+    return rewritten;
+  });
+  return changed ? next : exprs;
+}
+
+/**
+ * Build the each callback body. `readsIndex`: whether the body reads the row's
+ * index (its reads are then reads of the index cell, see `indexCellReads`).
  */
 function buildEachBody(
   ctx: CompilerContext,
@@ -538,11 +574,9 @@ function buildEachBody(
   hasStable: boolean,
   isRecycled = false,
   eachInParams?: readonly string[],
-  itemReads: ReadonlyMap<string, string> | null = null
-): JSExpression {
-  const indexParam = paramNames[1] ?? '$index';
-  const usesIndex = childrenUseIndex(children, indexParam);
-
+  itemReads: ReadonlyMap<string, string> | null = null,
+  indexReads: ReadonlyMap<string, string> | null = null
+): { expr: JSExpression; readsIndex: boolean } {
   // Add block params in a dedicated scope frame so nested each/if blocks with
   // matching block-param names shadow rather than clobber outer bindings.
   ctx.scopeTracker.enterScope('control-block');
@@ -576,9 +610,8 @@ function buildEachBody(
   // Exit scope, restoring outer bindings.
   ctx.scopeTracker.exitScope();
 
-  const indexedExprs = usesIndex
-    ? childExprs.map((expr) => replaceIndexRefsInExpr(expr, escapeBindingName(indexParam)))
-    : childExprs;
+  const indexedExprs = readThroughIndexCell(childExprs, indexReads);
+  const readsIndex = indexedExprs !== childExprs;
   // A row built with a reference to its item reads its params through it.
   const rewrittenExprs = itemReads !== null
     ? indexedExprs.map((expr) => replaceBindingRefs(expr, itemReads))
@@ -589,231 +622,23 @@ function buildEachBody(
     : B.array(rewrittenExprs);
 
   if (!hasStable) {
-    return B.call(
-      B.id(SYMBOLS.UCW),
-      [
-        B.arrow([childCtxName], childArrayExpr),
-        B.id(ctxName),
-      ]
-    );
+    return {
+      expr: B.call(
+        B.id(SYMBOLS.UCW),
+        [
+          B.arrow([childCtxName], childArrayExpr),
+          B.id(ctxName),
+        ]
+      ),
+      readsIndex,
+    };
   }
 
   if (rewrittenExprs.length === 1) {
-    return rewrittenExprs[0] ?? B.array([]);
+    return { expr: rewrittenExprs[0] ?? B.array([]), readsIndex };
   }
 
-  return childArrayExpr;
-}
-
-function childrenUseIndex(children: readonly HBSChild[], indexParam: string): boolean {
-  return children.some((child) => childUsesIndex(child, indexParam));
-}
-
-function childUsesIndex(child: HBSChild, indexParam: string): boolean {
-  if (child === null || typeof child === 'string') {
-    return false;
-  }
-
-  if (isSerializedValue(child)) {
-    return valueUsesIndex(child, indexParam);
-  }
-
-  if (isHBSControlExpression(child)) {
-    if (valueUsesIndex(child.condition, indexParam)) return true;
-    if (child.inverse && childrenUseIndex(child.inverse, indexParam)) return true;
-    return childrenUseIndex(child.children, indexParam);
-  }
-
-  if (isHBSNode(child)) {
-    if (nodeUsesIndex(child, indexParam)) return true;
-  }
-
-  return false;
-}
-
-function nodeUsesIndex(node: HBSNode, indexParam: string): boolean {
-  for (const [, value] of node.attributes) {
-    if (valueUsesIndex(value, indexParam)) return true;
-  }
-  for (const [, value] of node.properties) {
-    if (valueUsesIndex(value, indexParam)) return true;
-  }
-  for (const [, handler] of node.events) {
-    if (valueUsesIndex(handler, indexParam)) return true;
-  }
-  for (const child of node.children) {
-    if (childUsesIndex(child, indexParam)) return true;
-  }
-  return false;
-}
-
-function valueUsesIndex(value: SerializedValue, indexParam: string): boolean {
-  switch (value.kind) {
-    case 'path':
-      return value.expression === indexParam;
-
-    case 'helper':
-      for (const arg of value.positional) {
-        if (valueUsesIndex(arg, indexParam)) return true;
-      }
-      for (const arg of value.named.values()) {
-        if (valueUsesIndex(arg, indexParam)) return true;
-      }
-      return false;
-
-    case 'getter':
-      return valueUsesIndex(value.value, indexParam);
-
-    case 'concat':
-      return value.parts.some((part) => valueUsesIndex(part, indexParam));
-
-    case 'literal':
-    case 'raw':
-    case 'spread':
-      return false;
-  }
-}
-
-/**
- * Replace index parameter references with .value accessor.
- */
-function escapeRegExp(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function replaceIndexSymbol(symbol: string, indexParam: string): string {
-  const pattern = new RegExp(`^${escapeRegExp(indexParam)}(?=(\\.|\\?|\\[|$))`);
-  if (!pattern.test(symbol)) return symbol;
-  return symbol.replace(pattern, `${indexParam}.value`);
-}
-
-function replaceIndexRefsInExpr(expr: JSExpression, indexParam: string): JSExpression {
-  switch (expr.type) {
-    case 'runtimeRef': {
-      const updated = replaceIndexSymbol(expr.symbol, indexParam);
-      return updated === expr.symbol ? expr : { ...expr, symbol: updated };
-    }
-    case 'identifier': {
-      if (expr.name !== indexParam) return expr;
-      return B.runtimeRef(`${indexParam}.value`, expr.sourceRange);
-    }
-    case 'member': {
-      const nextObject = replaceIndexRefsInExpr(expr.object, indexParam);
-      const nextProp = expr.computed
-        ? replaceIndexRefsInExpr(expr.property as JSExpression, indexParam)
-        : expr.property;
-      if (nextObject === expr.object && nextProp === expr.property) return expr;
-      return { ...expr, object: nextObject, property: nextProp };
-    }
-    case 'call': {
-      const nextCallee = replaceIndexRefsInExpr(expr.callee, indexParam);
-      const nextArgs = expr.arguments.map(arg => replaceIndexRefsInExpr(arg, indexParam));
-      return nextCallee === expr.callee && nextArgs.every((arg, i) => arg === expr.arguments[i])
-        ? expr
-        : { ...expr, callee: nextCallee, arguments: nextArgs };
-    }
-    case 'methodCall': {
-      const nextObject = replaceIndexRefsInExpr(expr.object, indexParam);
-      const nextArgs = expr.arguments.map(arg => replaceIndexRefsInExpr(arg, indexParam));
-      return nextObject === expr.object && nextArgs.every((arg, i) => arg === expr.arguments[i])
-        ? expr
-        : { ...expr, object: nextObject, arguments: nextArgs };
-    }
-    case 'arrow': {
-      if (expr.expression) {
-        const nextBody = replaceIndexRefsInExpr(expr.body as JSExpression, indexParam);
-        return nextBody === expr.body ? expr : { ...expr, body: nextBody };
-      }
-      const nextBody = (expr.body as JSStatement[]).map(stmt => replaceIndexRefsInStmt(stmt, indexParam));
-      return nextBody.every((stmt, i) => stmt === (expr.body as JSStatement[])[i])
-        ? expr
-        : { ...expr, body: nextBody };
-    }
-    case 'function': {
-      const nextBody = expr.body.map(stmt => replaceIndexRefsInStmt(stmt, indexParam));
-      return nextBody.every((stmt, i) => stmt === expr.body[i]) ? expr : { ...expr, body: nextBody };
-    }
-    case 'array': {
-      const nextElements = expr.elements.map(el => replaceIndexRefsInExpr(el, indexParam));
-      return nextElements.every((el, i) => el === expr.elements[i]) ? expr : { ...expr, elements: nextElements };
-    }
-    case 'object': {
-      const nextProps = expr.properties.map(prop => {
-        const nextVal = replaceIndexRefsInExpr(prop.value, indexParam);
-        return nextVal === prop.value ? prop : { ...prop, value: nextVal };
-      });
-      return nextProps.every((prop, i) => prop === expr.properties[i]) ? expr : { ...expr, properties: nextProps };
-    }
-    case 'spread': {
-      const nextArg = replaceIndexRefsInExpr(expr.argument, indexParam);
-      return nextArg === expr.argument ? expr : { ...expr, argument: nextArg };
-    }
-    case 'binary': {
-      const nextLeft = replaceIndexRefsInExpr(expr.left, indexParam);
-      const nextRight = replaceIndexRefsInExpr(expr.right, indexParam);
-      return nextLeft === expr.left && nextRight === expr.right ? expr : { ...expr, left: nextLeft, right: nextRight };
-    }
-    case 'conditional': {
-      const nextTest = replaceIndexRefsInExpr(expr.test, indexParam);
-      const nextCons = replaceIndexRefsInExpr(expr.consequent, indexParam);
-      const nextAlt = replaceIndexRefsInExpr(expr.alternate, indexParam);
-      return nextTest === expr.test && nextCons === expr.consequent && nextAlt === expr.alternate
-        ? expr
-        : { ...expr, test: nextTest, consequent: nextCons, alternate: nextAlt };
-    }
-    case 'template': {
-      const nextExprs = expr.expressions.map(e => replaceIndexRefsInExpr(e, indexParam));
-      return nextExprs.every((e, i) => e === expr.expressions[i]) ? expr : { ...expr, expressions: nextExprs };
-    }
-    case 'reactiveGetter': {
-      const nextExpr = replaceIndexRefsInExpr(expr.expression, indexParam);
-      return nextExpr === expr.expression ? expr : { ...expr, expression: nextExpr };
-    }
-    case 'methodBinding': {
-      const nextFn = replaceIndexRefsInExpr(expr.fn, indexParam);
-      const nextThis = replaceIndexRefsInExpr(expr.thisArg, indexParam);
-      const nextArgs = expr.boundArgs.map(arg => replaceIndexRefsInExpr(arg, indexParam));
-      return nextFn === expr.fn && nextThis === expr.thisArg && nextArgs.every((arg, i) => arg === expr.boundArgs[i])
-        ? expr
-        : { ...expr, fn: nextFn, thisArg: nextThis, boundArgs: nextArgs };
-    }
-    case 'iife': {
-      const nextBody = expr.body.map(stmt => replaceIndexRefsInStmt(stmt, indexParam));
-      const nextArgs = expr.args.map(arg => replaceIndexRefsInExpr(arg, indexParam));
-      return nextBody.every((stmt, i) => stmt === expr.body[i]) && nextArgs.every((arg, i) => arg === expr.args[i])
-        ? expr
-        : { ...expr, body: nextBody, args: nextArgs };
-    }
-    case 'formattedArray': {
-      const nextElements = expr.elements.map(el => replaceIndexRefsInExpr(el, indexParam));
-      return nextElements.every((el, i) => el === expr.elements[i]) ? expr : { ...expr, elements: nextElements };
-    }
-    case 'raw':
-      return expr;
-    default:
-      return expr;
-  }
-}
-
-function replaceIndexRefsInStmt(stmt: JSStatement, indexParam: string): JSStatement {
-  switch (stmt.type) {
-    case 'varDecl': {
-      if (!stmt.init) return stmt;
-      const nextInit = replaceIndexRefsInExpr(stmt.init, indexParam);
-      return nextInit === stmt.init ? stmt : { ...stmt, init: nextInit };
-    }
-    case 'return': {
-      if (!stmt.argument) return stmt;
-      const nextArg = replaceIndexRefsInExpr(stmt.argument, indexParam);
-      return nextArg === stmt.argument ? stmt : { ...stmt, argument: nextArg };
-    }
-    case 'exprStmt': {
-      const nextExpr = replaceIndexRefsInExpr(stmt.expression, indexParam);
-      return nextExpr === stmt.expression ? stmt : { ...stmt, expression: nextExpr };
-    }
-    default:
-      return stmt;
-  }
+  return { expr: childArrayExpr, readsIndex };
 }
 
 // ============================================================================
@@ -950,7 +775,7 @@ function buildIfBranch(
  *
  * For non-primitive getters, the child expression tree is walked to replace
  * identifier references with call expressions (e.g., `foo` -> `foo()`),
- * similar to how `replaceIndexRefsInExpr` works for each-block indices.
+ * similar to how the reads of an each-block index become reads of its cell.
  */
 function buildLet(
   ctx: CompilerContext,

@@ -64,7 +64,7 @@ describe('{{#each}} row-item cell tap (WITH_EMBER_INTEGRATION)', () => {
     ).code;
     // idx is a Cell read via `.value`; a member read on it stays a plain read.
     expect(code).not.toContain(SYMBOLS.CELL_FOR);
-    expect(code).toContain('idx.foo');
+    expect(code).toContain('idx.value.foo');
   });
 
   test('the item param is still tapped when an index param is present', () => {
