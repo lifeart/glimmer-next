@@ -24,7 +24,8 @@ import { visitMustache } from './mustache';
 import { visitBlock } from './block';
 import { visitElement } from './element';
 import { isKeywordHelper, visitArgument, visitMut } from './keywords';
-import { INTERNAL_HELPERS } from '../serializers/symbols';
+import { INTERNAL_HELPERS, SYMBOLS } from '../serializers/symbols';
+import { B, serializeJS } from '../builder';
 
 /**
  * Result of visiting a node - can be a value, an HBS structure, or null if filtered
@@ -99,6 +100,25 @@ export function visit(
     // Elements
     case 'ElementNode':
       return visitElement(ctx, node);
+
+    // An HTML comment written in the template (`<!-- … -->`; its text is
+    // literal, mustaches in it are not evaluated). Ember native: rendered, as
+    // Glimmer renders it. Otherwise dropped, as before (the Ember compat build
+    // rewrites comments before the compiler sees them).
+    case 'CommentStatement':
+      if (ctx.flags.EMBER_NATIVE !== true) return null;
+      // Made in the document of the render context's DOM API. Not by its
+      // `comment()`, which makes the runtime's own markers: it leaves their
+      // text out of a production build.
+      return raw(
+        serializeJS(
+          B.methodCall(B.member(B.call(SYMBOLS.API, [B.id('this')]), 'doc'), 'createComment', [
+            B.string(node.value),
+          ]),
+          { report: ctx.emissionReport }
+        ),
+        range
+      );
 
     default:
       // Unknown node type - return null

@@ -403,6 +403,51 @@ describe('Ember native runtime', () => {
     });
   });
 
+  describe('an HTML comment written in a template', () => {
+    const comments = (root: Node) => {
+      const out: string[] = [];
+      const walk = (node: Node) => {
+        for (const child of Array.from(node.childNodes)) {
+          // (a development build has marker comments of its own)
+          if (child.nodeType === 8 && /^ (top|in|row) /.test((child as Comment).data)) {
+            out.push((child as Comment).data);
+          }
+          walk(child);
+        }
+      };
+      walk(root);
+      return out;
+    };
+
+    test('is rendered where it is written, with its literal text', async () => {
+      const self = { show: true as unknown, list: [1, 2] };
+      render(
+        withSelf(
+          compileNative(
+            '<!-- top --><div><!-- in {{this.x}} div --><b>x</b></div>{{#if this.show}}<!-- in if -->{{/if}}{{#each this.list as |n|}}<i>{{n}}</i><!-- row -->{{/each}}',
+          ),
+          self,
+        ),
+      );
+      expect(comments(fixture.container)).toEqual([
+        ' top ',
+        ' in {{this.x}} div ',
+        ' in if ',
+        ' row ',
+        ' row ',
+      ]);
+      const div = fixture.container.querySelector('div')!;
+      expect(div.firstChild!.nodeType).toBe(8);
+      expect((div.firstChild as Comment).data).toBe(' in {{this.x}} div ');
+      expect(div.lastChild).toBe(div.querySelector('b'));
+
+      await set(self as Record<string, unknown>, 'show', false);
+      expect(comments(fixture.container)).toEqual([' top ', ' in {{this.x}} div ', ' row ', ' row ']);
+      await set(self as Record<string, unknown>, 'show', true);
+      expect(comments(fixture.container)).toContain(' in if ');
+    });
+  });
+
   describe('a literal condition', () => {
     test('`null` and `undefined` are constants: the {{else}} block renders', () => {
       render(

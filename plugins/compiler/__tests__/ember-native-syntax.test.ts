@@ -191,3 +191,20 @@ describe('strict-mode free helper names (EMBER_LOOSE_COMPONENTS + strictMode: tr
     expect(errorsOf('{{a-helper "hi"}}', false)).toEqual([]);
   });
 });
+
+describe('HTML comments written in a template (EMBER_NATIVE)', () => {
+  const tpl = '<div><!-- Just {{this.passing}} through --></div><!-- top -->{{! not this one }}';
+
+  test('are rendered: a comment node with the literal text', () => {
+    const out = code(tpl, NATIVE);
+    expect(out).toContain('$_api(this).doc.createComment(" Just {{this.passing}} through ")');
+    expect(out).toContain('$_api(this).doc.createComment(" top ")');
+    expect(out).not.toContain('not this one');
+  });
+
+  test('are dropped without the flag, as before', () => {
+    expect(code(tpl, COMPAT)).not.toContain('createComment');
+    expect(compile(tpl, { flags: {} as never }).code).not.toContain('createComment');
+  });
+});
+
