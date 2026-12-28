@@ -166,6 +166,22 @@ describe('strict-mode free helper names (EMBER_LOOSE_COMPONENTS + strictMode: tr
     expect(errorsOf('<p title={{(x-y 1)}}></p>', true).join('\n')).toMatch(/not in scope: x-y/);
   });
 
+  test("Ember's keyword helpers neq, gt, gte, lt and lte are resolved by name, unless the scope has the name", () => {
+    const tpl = '{{if (gt a b) "y" "n"}}{{neq a b}}{{gte a b}}{{lt a b}}<p title={{lte a b}}></p>';
+    expect(errorsOf(tpl, true, ['a', 'b'])).toEqual([]);
+    const result = compile(tpl, { flags: FLAGS as never, strictMode: true, bindings: new Set(['a', 'b']) });
+    for (const name of ['neq', 'gt', 'gte', 'lt', 'lte']) {
+      expect(result.code, name).toContain(`$_maybeHelper("${name}"`);
+    }
+    const shadowed = compile('{{gt a b}}', {
+      flags: FLAGS as never,
+      strictMode: true,
+      bindings: new Set(['gt', 'a', 'b']),
+    });
+    expect(shadowed.errors).toEqual([]);
+    expect(shadowed.code).not.toContain('$_maybeHelper("gt"');
+  });
+
   test('bindings, keywords and built-ins are fine; non-explicit strictness is unchanged', () => {
     expect(errorsOf('{{a-helper "hi"}}', true, ['a-helper'])).toEqual([]);
     expect(errorsOf('{{#if true}}{{concat "a" "b"}}{{/if}}{{yield}}', true, ['concat'])).toEqual([]);
@@ -175,3 +191,32 @@ describe('strict-mode free helper names (EMBER_LOOSE_COMPONENTS + strictMode: tr
     expect(errorsOf('{{a-helper "hi"}}', false)).toEqual([]);
   });
 });
+
+describe('HTML comments written in a template (EMBER_NATIVE)', () => {
+  const tpl = '<div><!-- Just {{this.passing}} through --></div><!-- top -->{{! not this one }}';
+
+  test('are rendered: a comment node with the literal text', () => {
+    const out = code(tpl, NATIVE);
+    expect(out).toContain('$_api(this).doc.createComment(" Just {{this.passing}} through ")');
+    expect(out).toContain('$_api(this).doc.createComment(" top ")');
+    expect(out).not.toContain('not this one');
+  });
+
+  test('are dropped without the flag, as before', () => {
+    expect(code(tpl, COMPAT)).not.toContain('createComment');
+    expect(compile(tpl, { flags: {} as never }).code).not.toContain('createComment');
+  });
+});
+
+describe('{{log}} in content position', () => {
+  test('EMBER_NATIVE: a binding, so that it logs again when a value changes', () => {
+    expect(code('{{log this.foo}}', NATIVE)).toMatch(/\(\) => \(\$__log\("__logSite:\d+", /);
+  });
+
+  test('without the flag: evaluated once, as before', () => {
+    const out = code('{{log this.foo}}', COMPAT);
+    expect(out).toMatch(/\(\$__log\("__logSite:\d+", /);
+    expect(out).not.toMatch(/\(\) => \(\$__log\(/);
+  });
+});
+

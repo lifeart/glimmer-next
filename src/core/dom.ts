@@ -59,7 +59,6 @@ import {
 import { HTMLBrowserDOMApi } from '@/core/dom-api';
 import { $_argThunk, isArgThunk, argSource } from '@/core/helpers/-private';
 import {
-  followInElement,
   followSlot,
   itemReads,
   paramRefs,
@@ -1521,18 +1520,20 @@ export function $_inElement(
       return elementRef;
   }
 
-  // The destination is read once. When it is read through a list row's item
-  // reference (`{{#in-element item.target}}` in a positional or each-in row
-  // that is kept for another item), the item reference runtime moves the
-  // block — renders it again — to the destination of the item now at the row,
-  // as Glimmer's in-element follows its destination reference.
+  // The block follows its destination, as Glimmer's in-element follows its
+  // destination reference: when the destination changes, the block is taken
+  // out of the old one and rendered again in the new one. It does so when the
+  // destination is read through a list row's item reference
+  // (`{{#in-element item.target}}` in a positional or each-in row that is kept
+  // for another item) and, under the Ember native runtime, whenever it is an
+  // expression (`{{#in-element this.target}}`). Otherwise it is read once.
   function renderInElementBody() {
       const reads = itemReads;
       const appendRef = readDestination();
       const remove = renderInto(appendRef);
       registerDestructor(host, () => remove(false));
-      if (itemReads !== reads) {
-        followInElement!(host, readDestination, appendRef, remove, renderInto);
+      if (itemReads !== reads || (deferToMount && isFn(elementRef))) {
+        followDestination(host, readDestination, appendRef, remove, renderInto);
       }
   }
 
@@ -1626,6 +1627,39 @@ export function $_inElement(
 }
 
 function noTeardown(): void {}
+
+/**
+ * An `{{#in-element}}` block rendered into `current` (`remove` takes it out
+ * again) that follows its destination: when `readDestination` gives another
+ * one, the block moves there — it is taken out, its content destroyed, and
+ * `render` renders it again.
+ */
+function followDestination(
+  ctx: any,
+  readDestination: () => HTMLElement,
+  current: HTMLElement,
+  remove: (destroyContent: boolean) => void,
+  render: (destination: HTMLElement) => (destroyContent: boolean) => void,
+): void {
+  const watch = formula(readDestination, IS_DEV_MODE ? 'in-element:destination' : undefined);
+  let first = true;
+  const stop = opcodeFor(watch, (next) => {
+    if (first) {
+      first = false;
+      return;
+    }
+    if (next === current) return;
+    remove(true);
+    current = next as HTMLElement;
+    remove = render(current);
+  });
+  // The block's content in the destination it moved to goes with the render
+  // context (the in-element's own destructor removes the first rendering).
+  registerDestructor(ctx, stop, () => {
+    watch.destroy();
+    remove(false);
+  });
+}
 
 export function $_ucw(
   roots: (context: Component<any>) => (Node | ComponentReturnType)[],

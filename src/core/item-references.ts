@@ -8,7 +8,8 @@
  * makes what reads a value once follow such a reference: a standalone yielded
  * block is rendered again for the object now at the row (`followSlot`), an
  * `{{#in-element}}` moves to the destination of the item now at the row
- * (`followInElement`). It is kept out of the main runtime
+ * (`$_inElement` follows a destination that was read through an item
+ * reference). It is kept out of the main runtime
  * (item-reference-runtime.ts), like `@lifeart/gxt/recycle`:
  *   - AOT (plugins/test.ts) imports `$_itemRefKey` from this entry for a
  *     template that keys a list by position or renders a native
@@ -43,7 +44,9 @@ import {
 } from './item-reference-runtime';
 
 // The keys of the lists whose rows are built with a reference to their item
-// (list.ts `POSITIONAL_KEY` / `EACH_IN_KEY`).
+// (list.ts `POSITIONAL_KEY` / `EACH_IN_KEY`); any other key is a property of
+// the item (list.ts `ITEM_KEY_PREFIX`).
+const POSITIONAL_KEY = '@index';
 const EACH_IN_KEY = '@each-in';
 
 /**
@@ -85,13 +88,17 @@ function sameEachInEntry(a: unknown, b: unknown): boolean {
  * gets the entry's current key and value. Kept as an array, and handled by
  * plain functions, so that a minifier shortens every name.
  */
-type ListRefs = [Map<string, ItemReference<unknown>>, unknown[], boolean];
+type ListRefs = [Map<string, ItemReference<unknown>>, unknown[], boolean, boolean];
 const REFS = 0;
 const PENDING = 1;
 const EACH_IN = 2;
+// Whether the rows are keyed by position. (The rows of a list keyed by a
+// property are neither positional nor each-in rows: the list keys them, and
+// their `index` follows the position of their item.)
+const POSITIONAL = 3;
 
 function createRowRefs(key: string): RowRefs {
-  const rows: ListRefs = [new Map(), [], key === EACH_IN_KEY];
+  const rows: ListRefs = [new Map(), [], key === EACH_IN_KEY, key === POSITIONAL_KEY];
   return rows;
 }
 
@@ -151,7 +158,7 @@ function rowsForget(rows: RowRefs, key?: string): void {
 }
 
 function rowIndex(rows: RowRefs, position: number) {
-  if ((rows as ListRefs)[EACH_IN]) return null;
+  if (!(rows as ListRefs)[POSITIONAL]) return null;
   return formula(
     () => position,
     IS_DEV_MODE ? `each.index[@index:${position}]` : undefined,
@@ -263,39 +270,6 @@ function followSlot(
   };
 }
 
-/**
- * An `{{#in-element}}` whose destination (`current`) was read through an item
- * reference: the block moves — taken out (`remove`) and rendered again
- * (`render`) — to the destination of the item now at the row, as Glimmer's
- * in-element follows its destination reference.
- */
-function followInElement(
-  ctx: any,
-  readDestination: () => HTMLElement,
-  current: HTMLElement,
-  remove: (destroyContent: boolean) => void,
-  render: (destination: HTMLElement) => (destroyContent: boolean) => void,
-): void {
-  const watch = formula(readDestination, IS_DEV_MODE ? 'in-element:destination' : undefined);
-  let first = true;
-  const stop = opcodeFor(watch, (next) => {
-    if (first) {
-      first = false;
-      return;
-    }
-    if (next === current) return;
-    remove(true);
-    current = next as HTMLElement;
-    remove = render(current);
-  });
-  // The block's content in the destination it moved to goes with the render
-  // context (the in-element's own destructor removes the first rendering).
-  registerDestructor(ctx, stop, () => {
-    watch.destroy();
-    remove(false);
-  });
-}
-
 function install(): void {
   installItemReferenceRuntime(
     createRowRefs,
@@ -308,7 +282,6 @@ function install(): void {
     isRowRef,
     paramReferences,
     followSlot,
-    followInElement,
   );
 }
 

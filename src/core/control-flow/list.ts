@@ -132,6 +132,17 @@ export type InverseFn = (ctx: Component<any>) => GenericReturnType | null;
 export const POSITIONAL_KEY = '@index';
 export const EACH_IN_KEY = '@each-in';
 
+/**
+ * The prefix of the key of a list whose rows are keyed by a property of their
+ * item and built with a reference to it (`@item:id`; the compiler emits it
+ * under EMBER_NATIVE for `key="id"`, `buildEach`). The rows are keyed as those
+ * of `key="id"` are. A kept row whose list now holds another object with its
+ * key (a data reload: new objects, same ids) is told so by updating its
+ * reference, as a positional row is: same nodes, the content of the new
+ * object. A row whose object is the same pays an identity check.
+ */
+export const ITEM_KEY_PREFIX = '@item:';
+
 function hasItemRefs(key: string | null | undefined): boolean {
   return key === POSITIONAL_KEY || key === EACH_IN_KEY;
 }
@@ -839,6 +850,15 @@ export class BasicListComponent<T extends { id: number }> {
       this.recycleImpl = recycle;
     }
     if (key) {
+      if (key.startsWith(ITEM_KEY_PREFIX)) {
+        // Rows keyed by a property and built with a reference to their item
+        // (the item reference runtime makes it; `$_itemRefKey` installed it).
+        key = key.slice(ITEM_KEY_PREFIX.length);
+        if (createRowRefs === null) {
+          throw new Error(`gxt: key="${key}" needs registerItemReferenceRuntime()`);
+        }
+        this.itemRefs = createRowRefs(key);
+      }
       this.key = key;
     }
     // Static-block fast path: only for the default keyed diff. Recycle mode
@@ -972,7 +992,17 @@ export class BasicListComponent<T extends { id: number }> {
           // proxy reference → the formula is const → the each would freeze on
           // in-place mutation.
           subscribeReactiveCollection(v);
-          if (EMBER_NATIVE) consumeIterationTags(v);
+          if (EMBER_NATIVE) {
+            consumeIterationTags(v);
+            // Glimmer builds the iterator inside the list reference's tracking
+            // frame: what an iterable reads while it is iterated (a custom
+            // `[Symbol.iterator]`, a `forEach`) invalidates the list. So an
+            // iterable that is not an array is iterated here, not when the
+            // rows are synced.
+            if (v !== null && typeof v === 'object' && !isArray(v)) {
+              return normalizeIterableValue<T>(v);
+            }
+          }
           return v;
         }, 'list tag');
         registerDestructor(ctx, () => {

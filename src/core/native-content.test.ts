@@ -258,6 +258,38 @@ describe('Ember native runtime', () => {
       expect(reads).toBe(1);
     });
 
+    test('an array of primitives is text, as Glimmer renders it (`String(value)`)', async () => {
+      const self = { v: ['foo', 123] as unknown };
+      render(withSelf(compileNative('<p>[{{this.v}}]</p>'), self));
+      const p = () => fixture.container.querySelector('p')!;
+      expect(p().innerHTML).toBe('[foo,123]');
+      await set(self, 'v', ['bar', 456, true]);
+      expect(p().innerHTML).toBe('[bar,456,true]');
+      await set(self, 'v', []);
+      expect(p().innerHTML).toBe('[]');
+      await set(self, 'v', [null, 'a', undefined]);
+      expect(p().innerHTML).toBe('[,a,]');
+      await set(self, 'v', 'text');
+      expect(p().innerHTML).toBe('[text]');
+      await set(self, 'v', ['x', 'y']);
+      expect(p().innerHTML).toBe('[x,y]');
+    });
+
+    test('a constant array of primitives is text too (a block param, a value of the scope)', () => {
+      const pair = ['foo', 123];
+      render(compileNative('<p>{{pair}}</p>', { pair }));
+      expect(fixture.container.querySelector('p')!.innerHTML).toBe('foo,123');
+      const self = { entries: [['a', 1], ['b', 2]] };
+      render(
+        withSelf(
+          compileNative('<ul>{{#each this.entries as |entry index|}}<li>{{index}}.{{entry}}</li>{{/each}}</ul>'),
+          self,
+        ),
+      );
+      const rows = Array.from(fixture.container.querySelectorAll('li'), (li) => li.textContent);
+      expect(rows).toEqual(['0.a,1', '1.b,2']);
+    });
+
     test('a fragment value renders its children; text again removes them', async () => {
       const self = { v: 'a' as unknown };
       render(withSelf(compileNative('<p>[{{this.v}}]</p>'), self));
@@ -368,6 +400,83 @@ describe('Ember native runtime', () => {
       syncDom();
       expect(textNode.textContent).toBe('');
       expect(fixture.container.childNodes).toHaveLength(1);
+    });
+  });
+
+  describe('an HTML comment written in a template', () => {
+    const comments = (root: Node) => {
+      const out: string[] = [];
+      const walk = (node: Node) => {
+        for (const child of Array.from(node.childNodes)) {
+          // (a development build has marker comments of its own)
+          if (child.nodeType === 8 && /^ (top|in|row) /.test((child as Comment).data)) {
+            out.push((child as Comment).data);
+          }
+          walk(child);
+        }
+      };
+      walk(root);
+      return out;
+    };
+
+    test('is rendered where it is written, with its literal text', async () => {
+      const self = { show: true as unknown, list: [1, 2] };
+      render(
+        withSelf(
+          compileNative(
+            '<!-- top --><div><!-- in {{this.x}} div --><b>x</b></div>{{#if this.show}}<!-- in if -->{{/if}}{{#each this.list as |n|}}<i>{{n}}</i><!-- row -->{{/each}}',
+          ),
+          self,
+        ),
+      );
+      expect(comments(fixture.container)).toEqual([
+        ' top ',
+        ' in {{this.x}} div ',
+        ' in if ',
+        ' row ',
+        ' row ',
+      ]);
+      const div = fixture.container.querySelector('div')!;
+      expect(div.firstChild!.nodeType).toBe(8);
+      expect((div.firstChild as Comment).data).toBe(' in {{this.x}} div ');
+      expect(div.lastChild).toBe(div.querySelector('b'));
+
+      await set(self as Record<string, unknown>, 'show', false);
+      expect(comments(fixture.container)).toEqual([' top ', ' in {{this.x}} div ', ' row ', ' row ']);
+      await set(self as Record<string, unknown>, 'show', true);
+      expect(comments(fixture.container)).toContain(' in if ');
+    });
+  });
+
+  describe('{{log}}', () => {
+    test('logs when it renders and again when a value it reads changes, once each', async () => {
+      const logged: unknown[][] = [];
+      const original = console.log;
+      console.log = (...args: unknown[]) => {
+        logged.push(args);
+      };
+      try {
+        const self = { foo: 123 as unknown };
+        render(withSelf(compileNative('<p>{{log this.foo}}</p>'), self));
+        expect(logged).toEqual([[123]]);
+        await set(self as Record<string, unknown>, 'foo', 456);
+        await set(self as Record<string, unknown>, 'foo', true);
+        expect(logged).toEqual([[123], [456], [true]]);
+        expect(fixture.container.querySelector('p')!.textContent).toBe('');
+      } finally {
+        console.log = original;
+      }
+    });
+  });
+
+  describe('a literal condition', () => {
+    test('`null` and `undefined` are constants: the {{else}} block renders', () => {
+      render(
+        compileNative(
+          '{{#if null}}NOPE{{else}}YUP{{/if}}|{{#if undefined}}NOPE{{else}}YUP{{/if}}|{{#unless null}}YUP{{/unless}}|{{#if 1}}YUP{{/if}}',
+        ),
+      );
+      expect(fixture.container.textContent).toBe('YUP|YUP|YUP|YUP');
     });
   });
 

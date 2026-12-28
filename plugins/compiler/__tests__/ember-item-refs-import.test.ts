@@ -69,8 +69,8 @@ describe('Ember dialect: the item reference runtime is installed by the template
     expect(code).toContain('$_itemRefKey("@each-in")');
   });
 
-  test('a list keyed by identity or by a property does not', () => {
-    for (const key of ['', ' key="@identity"', ' key="id"']) {
+  test('a list keyed by identity does not', () => {
+    for (const key of ['', ' key="@identity"']) {
       const { usedItemRefs, code } = compiled(
         `{{#each this.items${key} as |item|}}<li>{{item}}</li>{{/each}}`,
         NATIVE,
@@ -86,3 +86,45 @@ describe('Ember dialect: the item reference runtime is installed by the template
     expect(code).not.toContain('$_itemRefKey');
   });
 });
+
+describe('EMBER_NATIVE: the rows of a list keyed by a property read their item through a reference', () => {
+  const TPL = '{{#each this.items key="id" as |item index|}}<li>{{index}}: {{item.name}}</li>{{/each}}';
+
+  test('key="id" is passed as $_itemRefKey("@item:id"), and the body reads item.value', () => {
+    const { usedItemRefs, code } = compiled(TPL, NATIVE);
+    expect(usedItemRefs).toBe(true);
+    expect(code).toContain('$_itemRefKey("@item:id")');
+    expect(code).toMatch(/\bitem\.value\b/);
+    expect(code).not.toContain('$_blk(');
+  });
+
+  test('a nested path key too', () => {
+    const { code } = compiled(
+      '{{#each this.items key="meta.id" as |item|}}<li>{{item.name}}</li>{{/each}}',
+      NATIVE,
+    );
+    expect(code).toContain('$_itemRefKey("@item:meta.id")');
+  });
+
+  test('not without EMBER_NATIVE: the key and the item are as they were', () => {
+    const { usedItemRefs, code } = compiled(TPL, COMPAT);
+    expect(usedItemRefs).toBeFalsy();
+    expect(code).toContain('"id"');
+    expect(code).not.toContain('@item:');
+    expect(code).not.toContain('$_itemRefKey');
+    expect(code).not.toMatch(/\bitem\.value\b/);
+  });
+
+  test('not for the default key or @identity: a kept row cannot stand for another item', () => {
+    for (const key of ['', ' key="@identity"']) {
+      const { usedItemRefs, code } = compiled(
+        `{{#each this.items${key} as |item|}}<li>{{item.name}}</li>{{/each}}`,
+        NATIVE,
+      );
+      expect(usedItemRefs, key).toBeFalsy();
+      expect(code, key).not.toContain('$_itemRefKey');
+      expect(code, key).not.toMatch(/\bitem\.value\b/);
+    }
+  });
+});
+

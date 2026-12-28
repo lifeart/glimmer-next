@@ -62,9 +62,25 @@ describe('AOT item reference detection', () => {
     expect(code).toContain('$_itemRefKey("@each-in")');
   });
 
-  test('Ember dialect: a plain keyed list and a template with no list do not', async () => {
+  test('Ember dialect: a list keyed by a property imports the entry too', async () => {
+    const code = await compile(
+      `<template>{{#each @items key="id" as |x|}}{{x.name}}{{/each}}</template>`,
+      emberFlags,
+    );
+    expect(code).toContain(ENTRY);
+    expect(code).toContain('$_itemRefKey("@item:id")');
+  });
+
+  test('a list keyed by a property does not without the Ember native flags', async () => {
+    const code = await compile(
+      `<template>{{#each this.items key="id" as |x|}}{{x.name}}{{/each}}</template>`,
+    );
+    expect(code).not.toContain(ENTRY);
+    expect(code).not.toContain('$_itemRefKey');
+  });
+
+  test('Ember dialect: a list keyed by identity and a template with no list do not', async () => {
     for (const tpl of [
-      `<template>{{#each @items key="id" as |x|}}{{x}}{{/each}}</template>`,
       `<template>{{#each @items as |x|}}{{x}}{{/each}}</template>`,
       `<template><p>{{@title}}</p></template>`,
     ]) {

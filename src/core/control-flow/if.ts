@@ -626,7 +626,9 @@ export class IfCondition {
           return !!v;
         }
       }, 'if-condition-wrapper-fn');
-    } else if (isPrimitive(maybeCondition)) {
+    } else if (isPrimitive(maybeCondition) || isEmpty(maybeCondition)) {
+      // A literal condition, `null` and `undefined` included
+      // (`{{#if null}}…{{else}}…{{/if}}`): a constant.
       this.condition = formula(
         () => maybeCondition,
         'if-condition-primitive-wrapper',
