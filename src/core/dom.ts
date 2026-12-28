@@ -3326,6 +3326,28 @@ function resolveTrustedHtml(getter: unknown): string {
   }
 }
 
+// The value of a trusting mustache: a DOM node (a fragment too) as it is,
+// which is rendered itself, as Glimmer inserts it; anything else as its
+// trusted HTML (`resolveTrustedHtml`).
+function resolveTrustedValue(getter: unknown): string | Node {
+  let raw: unknown = getter;
+  while (isFn(raw)) {
+    raw = (raw as () => unknown)();
+  }
+  if (raw !== null && typeof raw === 'object' && typeof (raw as Node).nodeType === 'number') {
+    return raw as Node;
+  }
+  return resolveTrustedHtml(raw);
+}
+
+// The nodes a trusting mustache renders for `value`: the node itself (the
+// children of a fragment, which it gives away when they are inserted), or
+// its HTML parsed in the context of `parent`.
+function trustedNodes(api: DOMApi, value: string | Node, parent: Element | null): Node[] {
+  if (typeof value === 'string') return parseTrustedHtml(api, value, parent);
+  return value.nodeType === 11 ? Array.from(value.childNodes) : [value];
+}
+
 // The elements an HTML parser keeps only inside a table: parsed with no parent
 // (against a `<template>`) they survive, in a parent that is no table context
 // the browser drops their tags.
@@ -3448,7 +3470,7 @@ export function $_html(getter: unknown, ctx: any): any {
   const startAnchor = api.comment('');
   const endAnchor = api.comment('');
   let contentNodes: Node[] = [];
-  let lastHtml = '';
+  let lastHtml: string | Node = '';
   let lastParent: Element | null = null;
 
   const carrier: any = {
@@ -3461,13 +3483,13 @@ export function $_html(getter: unknown, ctx: any): any {
 
   // Replace the current content between the anchors with a fresh contextual
   // parse of `html` against `parent` (the live parent, known post-mount).
-  const renderInto = (html: string, parent: Element | null) => {
+  const renderInto = (html: string | Node, parent: Element | null) => {
     for (const node of contentNodes) {
       if (api.parent(node)) {
         api.destroy(node);
       }
     }
-    contentNodes = parseTrustedHtml(api, html, parent);
+    contentNodes = trustedNodes(api, html, parent);
     if (parent) {
       for (const node of contentNodes) {
         api.insert(parent, node, endAnchor);
@@ -3496,7 +3518,8 @@ export function $_html(getter: unknown, ctx: any): any {
   carrier[MOUNT_REPARSE_HOOK] = () => {
     const parent = api.parent(endAnchor) as Element | null;
     if (parent === null || parent === lastParent) return;
-    if (!needsContextualParse(parent, contentNodes)) return;
+    // (A node is what it is wherever it goes.)
+    if (typeof lastHtml !== 'string' || !needsContextualParse(parent, contentNodes)) return;
     renderInto(lastHtml, parent);
   };
 
@@ -3516,16 +3539,16 @@ export function $_html(getter: unknown, ctx: any): any {
   //     to pick up a parent ref-swap of the held object.
   // Standalone gxt: both host hooks are absent, so this is a pure no-op and the
   // behavior is identical to a plain `formula(() => resolveTrustedHtml(getter))`.
-  let htmlFormula = formula(() => resolveTrustedHtml(getter), 'trusted-html');
+  let htmlFormula = formula(() => resolveTrustedValue(getter), 'trusted-html');
   // Force the `isConst` + `relatedCells` computation in an isolated null-tracker
   // frame via `checkOpcode` (exactly like `resolveRenderable`). A bare `.value`
   // read is unreliable here: `$_html` can run inside a parent tracking frame, and
   // `MergedCell.value` short-circuits (returns `fn()` WITHOUT computing isConst)
   // whenever `currentTracker !== null` — which would leave `isConst` falsely
   // `false` and skip the absent-path materialization below.
-  let initialHtml = '';
+  let initialHtml: string | Node = '';
   checkOpcode(htmlFormula, (value) => {
-    initialHtml = value as string;
+    initialHtml = value as string | Node;
   });
   if (
     htmlFormula.isConst &&
@@ -3534,14 +3557,14 @@ export function $_html(getter: unknown, ctx: any): any {
     materializeAbsentPathCell(getter as Function)
   ) {
     htmlFormula.destroy();
-    htmlFormula = formula(() => resolveTrustedHtml(getter), 'trusted-html');
+    htmlFormula = formula(() => resolveTrustedValue(getter), 'trusted-html');
     checkOpcode(htmlFormula, () => void 0); // recompute deps vs the new leaf cell
   }
   registerLeafOwnersForFormula(htmlFormula);
 
   let firstRun = true;
   const opDestructor = opcodeFor(htmlFormula, (value: unknown) => {
-    const html = value as string;
+    const html = value as string | Node;
     const parent = api.parent(endAnchor) as Element | null;
     // Re-register leaf-object owners each tick so a parent ref-swap of the held
     // object is picked up by a subsequent nested `set` (mirrors $ev TEXT_CONTENT).
@@ -3553,7 +3576,7 @@ export function $_html(getter: unknown, ctx: any): any {
       // inserts them into the true parent. `lastParent` stays null so the first
       // post-mount value change reparses against the now-known real parent.
       firstRun = false;
-      contentNodes = parseTrustedHtml(api, html, parent);
+      contentNodes = trustedNodes(api, html, parent);
       carrier[RENDERED_NODES_PROPERTY] = [startAnchor, ...contentNodes, endAnchor];
       lastHtml = html;
       lastParent = parent;

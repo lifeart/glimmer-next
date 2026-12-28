@@ -476,6 +476,55 @@ describe('Ember native runtime', () => {
     });
   });
 
+  describe('{{{value}}} with a DOM node', () => {
+    const inner = () =>
+      fixture.container.querySelector('p')!.innerHTML.replace(/<!--[^>]*-->/g, '');
+
+    test('the node is rendered itself; a string, a fragment and nothing replace it', async () => {
+      const b = fixture.document.createElement('b');
+      b.textContent = 'bold';
+      const self = { v: b as unknown };
+      render(withSelf(compileNative('<p>[{{{this.v}}}]</p>', {}, TRUSTED_HTML_FLAGS), self));
+      const p = fixture.container.querySelector('p')!;
+      expect(inner()).toBe('[<b>bold</b>]');
+      expect(p.querySelector('b')).toBe(b);
+
+      await set(self, 'v', '<i>html</i>');
+      expect(inner()).toBe('[<i>html</i>]');
+      expect(b.isConnected).toBe(false);
+
+      const fragment = fixture.document.createDocumentFragment();
+      const u = fixture.document.createElement('u');
+      u.textContent = '1';
+      const s2 = fixture.document.createElement('s');
+      s2.textContent = '2';
+      fragment.append(u, s2);
+      await set(self, 'v', fragment);
+      expect(inner()).toBe('[<u>1</u><s>2</s>]');
+      expect(p.querySelector('u')).toBe(u);
+
+      await set(self, 'v', undefined);
+      expect(inner()).toBe('[]');
+      expect(u.isConnected).toBe(false);
+
+      const text = fixture.document.createTextNode('text & node');
+      await set(self, 'v', text);
+      expect(p.textContent).toBe('[text & node]');
+      expect(text.parentNode).toBe(p);
+
+      await set(self, 'v', b);
+      expect(inner()).toBe('[<b>bold</b>]');
+      expect(p.querySelector('b')).toBe(b);
+    });
+
+    test('a constant node renders too', () => {
+      const node = fixture.document.createElement('em');
+      node.textContent = 'e';
+      render(compileNative('<p>{{{node}}}</p>', { node }, TRUSTED_HTML_FLAGS));
+      expect(fixture.container.querySelector('p')!.querySelector('em')).toBe(node);
+    });
+  });
+
   describe('an HTML comment written in a template', () => {
     const comments = (root: Node) => {
       const out: string[] = [];
