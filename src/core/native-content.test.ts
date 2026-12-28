@@ -448,6 +448,27 @@ describe('Ember native runtime', () => {
     });
   });
 
+  describe('{{log}}', () => {
+    test('logs when it renders and again when a value it reads changes, once each', async () => {
+      const logged: unknown[][] = [];
+      const original = console.log;
+      console.log = (...args: unknown[]) => {
+        logged.push(args);
+      };
+      try {
+        const self = { foo: 123 as unknown };
+        render(withSelf(compileNative('<p>{{log this.foo}}</p>'), self));
+        expect(logged).toEqual([[123]]);
+        await set(self as Record<string, unknown>, 'foo', 456);
+        await set(self as Record<string, unknown>, 'foo', true);
+        expect(logged).toEqual([[123], [456], [true]]);
+        expect(fixture.container.querySelector('p')!.textContent).toBe('');
+      } finally {
+        console.log = original;
+      }
+    });
+  });
+
   describe('a literal condition', () => {
     test('`null` and `undefined` are constants: the {{else}} block renders', () => {
       render(

@@ -216,8 +216,8 @@ export function buildValue(
       return buildHelper(ctx, value.name, value.positional, value.named, ctxName, value.sourceRange, value.pathRange);
 
     case 'getter':
-      // In compat mode, $__log should not be wrapped in a reactive getter.
-      // Ember's {{log}} fires once, not on every re-evaluation.
+      // In compat mode, $__log is not wrapped in a reactive getter: it fires
+      // once, not on every re-evaluation (but see EMBER_NATIVE below).
       // Transform: () => $__log(args) → ($__log("__logSite:N", args), "")
       if (ctx.flags.IS_GLIMMER_COMPAT_MODE &&
           value.value.kind === 'helper' && value.value.name === 'log') {
@@ -231,8 +231,12 @@ export function buildValue(
         // Must be "" not undefined, because GXT renders undefined as text node.
         // Pass the emission report so the raw-embedded $__log (and any nested
         // symbols in its args) land in emittedSymbols.
+        const logged = `(${serializeJS(logCallWithId, { report: ctx.emissionReport })}, "")`;
+        // Ember native: Glimmer's `{{log}}` logs again when a value it reads
+        // changes, so the expression stays a binding (the site id keeps a
+        // repeated read of the same values from logging twice).
         return B.raw(
-          `(${serializeJS(logCallWithId, { report: ctx.emissionReport })}, "")`,
+          ctx.flags.EMBER_NATIVE === true ? `() => ${logged}` : logged,
           value.sourceRange
         );
       }

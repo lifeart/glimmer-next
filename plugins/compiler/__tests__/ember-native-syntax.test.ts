@@ -208,3 +208,15 @@ describe('HTML comments written in a template (EMBER_NATIVE)', () => {
   });
 });
 
+describe('{{log}} in content position', () => {
+  test('EMBER_NATIVE: a binding, so that it logs again when a value changes', () => {
+    expect(code('{{log this.foo}}', NATIVE)).toMatch(/\(\) => \(\$__log\("__logSite:\d+", /);
+  });
+
+  test('without the flag: evaluated once, as before', () => {
+    const out = code('{{log this.foo}}', COMPAT);
+    expect(out).toMatch(/\(\$__log\("__logSite:\d+", /);
+    expect(out).not.toMatch(/\(\) => \(\$__log\(/);
+  });
+});
+
