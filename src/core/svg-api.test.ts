@@ -131,6 +131,20 @@ describe('SVGBrowserDOMApi', () => {
       expect(g.children.length).toBe(2);
       expect(g.lastChild).toBe(rect2);
     });
+
+    test('inserts before the anchor it is given', () => {
+      const g = api.element('g');
+      const first = api.element('rect');
+      const last = api.element('rect');
+      const between = api.element('circle');
+      api.insert(g, first);
+      api.insert(g, last);
+      api.insert(g, between, last);
+      expect(Array.from(g.children)).toEqual([first, between, last]);
+      const end = api.element('path');
+      api.insert(g, end, null);
+      expect(g.lastChild).toBe(end);
+    });
   });
 
   describe('destroy', () => {
