@@ -8,7 +8,8 @@
  * makes what reads a value once follow such a reference: a standalone yielded
  * block is rendered again for the object now at the row (`followSlot`), an
  * `{{#in-element}}` moves to the destination of the item now at the row
- * (`followInElement`). It is kept out of the main runtime
+ * (`$_inElement` follows a destination that was read through an item
+ * reference). It is kept out of the main runtime
  * (item-reference-runtime.ts), like `@lifeart/gxt/recycle`:
  *   - AOT (plugins/test.ts) imports `$_itemRefKey` from this entry for a
  *     template that keys a list by position or renders a native
@@ -263,39 +264,6 @@ function followSlot(
   };
 }
 
-/**
- * An `{{#in-element}}` whose destination (`current`) was read through an item
- * reference: the block moves — taken out (`remove`) and rendered again
- * (`render`) — to the destination of the item now at the row, as Glimmer's
- * in-element follows its destination reference.
- */
-function followInElement(
-  ctx: any,
-  readDestination: () => HTMLElement,
-  current: HTMLElement,
-  remove: (destroyContent: boolean) => void,
-  render: (destination: HTMLElement) => (destroyContent: boolean) => void,
-): void {
-  const watch = formula(readDestination, IS_DEV_MODE ? 'in-element:destination' : undefined);
-  let first = true;
-  const stop = opcodeFor(watch, (next) => {
-    if (first) {
-      first = false;
-      return;
-    }
-    if (next === current) return;
-    remove(true);
-    current = next as HTMLElement;
-    remove = render(current);
-  });
-  // The block's content in the destination it moved to goes with the render
-  // context (the in-element's own destructor removes the first rendering).
-  registerDestructor(ctx, stop, () => {
-    watch.destroy();
-    remove(false);
-  });
-}
-
 function install(): void {
   installItemReferenceRuntime(
     createRowRefs,
@@ -308,7 +276,6 @@ function install(): void {
     isRowRef,
     paramReferences,
     followSlot,
-    followInElement,
   );
 }
 

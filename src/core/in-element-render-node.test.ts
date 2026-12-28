@@ -353,6 +353,87 @@ describe('the render node of an {{#in-element}} block (Ember native runtime)', (
     two.remove();
   });
 
+  test('a block whose destination expression changes moves there, and the old destination is emptied', async () => {
+    const one = fixture.document.createElement('div') as unknown as HTMLElement;
+    const two = fixture.document.createElement('div') as unknown as HTMLElement;
+    fixture.document.body.append(one as never, two as never);
+    const Leaf = compileNative('<i>leaf</i>');
+    const self: Record<string, unknown> = { target: one, name: 'a' };
+    const { parent } = render(
+      withSelf(
+        compileNative('{{#in-element this.target}}<Leaf />{{this.name}}{{/in-element}}', { Leaf }),
+        self,
+      ),
+    );
+    expect(html(one)).toBe('<i>leaf</i>a');
+    expect(two.childNodes).toHaveLength(0);
+    let destroyed = 0;
+    const [first] = keywords(parent);
+    expect(destinationOf(first)).toBe(one);
+    registerDestructor(first.instance as object, () => {
+      destroyed++;
+    });
+    registerDestructor(first.children[0]!.instance as object, () => {
+      destroyed++;
+    });
+
+    // the content follows its own bindings where it is
+    await set(self, 'name', 'b');
+    expect(html(one)).toBe('<i>leaf</i>b');
+    expect(destroyed).toBe(0);
+
+    await set(self, 'target', two);
+    expect(one.childNodes).toHaveLength(0);
+    expect(html(two)).toBe('<i>leaf</i>b');
+    expect(destroyed).toBe(2);
+    const moved = keywords(parent);
+    expect(moved).toHaveLength(1);
+    expect(moved[0]!.instance).not.toBe(first.instance);
+    expect(destinationOf(moved[0]!)).toBe(two);
+    expectBounds(moved[0]!, two, two.firstChild, two.lastChild);
+
+    await set(self, 'name', 'c');
+    expect(html(two)).toBe('<i>leaf</i>c');
+    expect(one.childNodes).toHaveLength(0);
+
+    // and back
+    await set(self, 'target', one);
+    expect(two.childNodes).toHaveLength(0);
+    expect(html(one)).toBe('<i>leaf</i>c');
+
+    destroyElementSync(parent, false, fixture.api);
+    expect(one.childNodes).toHaveLength(0);
+    expect(two.childNodes).toHaveLength(0);
+    one.remove();
+    two.remove();
+  });
+
+  test('with `insertBefore=null` a block that moves leaves what the old destination had, and adds to the new one', async () => {
+    const one = fixture.document.createElement('div') as unknown as HTMLElement;
+    const two = fixture.document.createElement('div') as unknown as HTMLElement;
+    one.innerHTML = '<p>one</p>';
+    two.innerHTML = '<p>two</p>';
+    fixture.document.body.append(one as never, two as never);
+    const self: Record<string, unknown> = { target: one, name: 'a' };
+    const { parent } = render(
+      withSelf(
+        compileNative('{{#in-element this.target insertBefore=null}}<b>{{this.name}}</b>{{/in-element}}'),
+        self,
+      ),
+    );
+    expect(html(one)).toBe('<p>one</p><b>a</b>');
+
+    await set(self, 'target', two);
+    expect(html(one)).toBe('<p>one</p>');
+    expect(html(two)).toBe('<p>two</p><b>a</b>');
+
+    destroyElementSync(parent, false, fixture.api);
+    expect(html(one)).toBe('<p>one</p>');
+    expect(html(two)).toBe('<p>two</p>');
+    one.remove();
+    two.remove();
+  });
+
   test('without the native runtime the block renders in the context it is written in: no node of its own', () => {
     setNativeContentBinding(null);
     const span = fixture.document.createElement('span');

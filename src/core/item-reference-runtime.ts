@@ -63,22 +63,6 @@ export let followSlot:
     ) => unknown)
   | null = null;
 /**
- * An `{{#in-element}}` whose destination (`current`, read through an item
- * reference) has the block rendered into it (`remove` takes it out again):
- * moves the block — `render` renders it — to the destination of the item now
- * at the row.
- */
-export let followInElement:
-  | ((
-      ctx: any,
-      readDestination: () => HTMLElement,
-      current: HTMLElement,
-      remove: (destroyContent: boolean) => void,
-      render: (destination: HTMLElement) => (destroyContent: boolean) => void,
-    ) => void)
-  | null = null;
-
-/**
  * How many times an item reference has been read: a construct compares it
  * before and after a read to tell whether the value came through one. It never
  * changes without the runtime (no item reference exists).
@@ -102,7 +86,6 @@ export function installItemReferenceRuntime(
   isRef: NonNullable<typeof isRowRef>,
   params: NonNullable<typeof paramRefs>,
   slot: NonNullable<typeof followSlot>,
-  inElement: NonNullable<typeof followInElement>,
 ): void {
   createRowRefs = create;
   rowKey = key;
@@ -114,5 +97,4 @@ export function installItemReferenceRuntime(
   isRowRef = isRef;
   paramRefs = params;
   followSlot = slot;
-  followInElement = inElement;
 }
