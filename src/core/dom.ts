@@ -23,6 +23,7 @@ import {
   RENDERED_NODES_PROPERTY,
   COMPONENT_ID_PROPERTY,
   MOUNT_REPARSE_HOOK,
+  IN_ELEMENT_DESTINATION,
 } from './types';
 
 import {
@@ -1465,6 +1466,10 @@ export function $_inElement(
   // lands after the content rendered before the in-element.
   const deferToMount = isNativeRuntime();
   const api = initDOM(ctx);
+  // The render node the block's content goes with: the render context the
+  // in-element is written in, or under the Ember native runtime the wrapper
+  // below (see `renderInto`).
+  let host = ctx;
   return component(
     function UnstableChildWrapper(this: Component<any>) {
       // See $BLOCK_WRAPPER_SYMBOL doc — native wrapper; don't let consumers
@@ -1484,6 +1489,7 @@ export function $_inElement(
         if (ctx?.$_eval) { this.$_eval = ctx.$_eval; }
       }
       if (deferToMount) {
+        host = this;
         // @ts-expect-error symbol index
         this[MOUNT_REPARSE_HOOK] = () => {
           // @ts-expect-error symbol index
@@ -1524,9 +1530,9 @@ export function $_inElement(
       const reads = itemReads;
       const appendRef = readDestination();
       const remove = renderInto(appendRef);
-      registerDestructor(ctx, () => remove(false));
+      registerDestructor(host, () => remove(false));
       if (itemReads !== reads) {
-        followInElement!(ctx, readDestination, appendRef, remove, renderInto);
+        followInElement!(host, readDestination, appendRef, remove, renderInto);
       }
   }
 
@@ -1562,15 +1568,47 @@ export function $_inElement(
       const preExisting: Set<ChildNode> | null = explicit
         ? new Set(Array.from(appendRef.childNodes))
         : null;
-      const nodes = roots(ctx);
-      renderElement(api, ctx, appendRef, nodes);
+      // Under the Ember native runtime the block renders in a scope of its
+      // own, a render node below the wrapper, as Glimmer gives an in-element
+      // a node of its own in the render tree. What the block renders is a
+      // tree child of the scope, so the render tree lists it there, with the
+      // destination and the bounds of the block in it, and not among what the
+      // enclosing component renders in place. The scope's rendered nodes are
+      // the block's nodes in the destination; the wrapper, which stands where
+      // the in-element is written, renders none, so the first and the last
+      // node of the blocks around it are never read from the destination.
+      let scope = host;
+      let content;
+      if (deferToMount) {
+        scope = {
+          [$args]: mode === IN_ELEMENT_APPEND ? { insertBefore: null } : {},
+          [COMPONENT_ID_PROPERTY]: cId(),
+          [RENDERED_NODES_PROPERTY]: [],
+          [IN_ELEMENT_DESTINATION]: appendRef,
+        };
+        addToTree(host, scope);
+        // The scope is the active render scope while the block renders, as a
+        // slot is for its block (`createSlot`): the control flow at the top of
+        // the block (`{{#if}}` / `{{#each}}`) takes it as its tree parent. It
+        // is rendered as a render node: its rendered nodes are the block's
+        // roots, with the text nodes of its text and bindings.
+        pushParentContext(scope);
+        try {
+          content = $_fin(roots(scope) as never, scope);
+        } finally {
+          popParentContext();
+        }
+      } else {
+        content = roots(scope);
+      }
+      renderElement(api, scope, appendRef, content as never);
       let removed = false;
       return (destroyContent: boolean) => {
         if (removed) return;
         removed = true;
-        unregisterFromParent(nodes as ComponentLike[]);
+        unregisterFromParent(content as ComponentLike[]);
         if (destroyContent) {
-          destroyElementSync(nodes as unknown as ComponentLike, false, api);
+          destroyElementSync(content as unknown as ComponentLike, false, api);
         }
         if (preExisting !== null) {
           const current = Array.from(appendRef.childNodes);
