@@ -63,7 +63,7 @@ export class SVGBrowserDOMApi implements DOMApi {
       element.setAttribute(name, value);
     }
   }
-  insert(parent: SVGElement, child: SVGElement) {
-    parent.insertBefore(child, null);
+  insert(parent: SVGElement, child: SVGElement, anchor?: Node | null) {
+    parent.insertBefore(child, anchor || null);
   }
 }

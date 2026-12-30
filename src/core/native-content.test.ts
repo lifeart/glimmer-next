@@ -66,9 +66,13 @@ class SafeString {
   }
 }
 
-function compileNative(tpl: string, scope: Record<string, unknown> = {}) {
+// A trusting mustache is `$_html` under this flag (else it is compiled as
+// `{{value}}`).
+const TRUSTED_HTML_FLAGS = { ...FLAGS, EMBER_TRUSTED_HTML: true };
+
+function compileNative(tpl: string, scope: Record<string, unknown> = {}, flags: object = FLAGS) {
   const bindings = new Set(Object.keys(scope));
-  const { source, scopeNames, errors } = compileTemplateSource(tpl, { flags: FLAGS, bindings });
+  const { source, scopeNames, errors } = compileTemplateSource(tpl, { flags, bindings });
   expect(errors).toHaveLength(0);
   const exported = main as unknown as Record<string, unknown>;
   const names = [...scopeNames, ...bindings];
@@ -400,6 +404,124 @@ describe('Ember native runtime', () => {
       syncDom();
       expect(textNode.textContent).toBe('');
       expect(fixture.container.childNodes).toHaveLength(1);
+    });
+  });
+
+  describe('trusted HTML is parsed in the context of its parent', () => {
+    const SVG = 'http://www.w3.org/2000/svg';
+    // The elements the document is asked for while `fn` runs: `tag` for
+    // createElement, `namespace|tag` for createElementNS.
+    function created(fn: () => void): string[] {
+      const doc = fixture.document as unknown as Document;
+      const calls: string[] = [];
+      const createElement = doc.createElement;
+      const createElementNS = doc.createElementNS;
+      doc.createElement = function (this: Document, tag: string, ...rest: unknown[]) {
+        calls.push(tag);
+        return (createElement as Function).call(this, tag, ...rest);
+      } as typeof doc.createElement;
+      doc.createElementNS = function (this: Document, ns: string, tag: string, ...rest: unknown[]) {
+        calls.push(`${ns}|${tag}`);
+        return (createElementNS as Function).call(this, ns, tag, ...rest);
+      } as typeof doc.createElementNS;
+      try {
+        fn();
+      } finally {
+        doc.createElement = createElement;
+        doc.createElementNS = createElementNS;
+      }
+      return calls;
+    }
+    const count = (calls: string[], name: string) => calls.filter((call) => call === name).length;
+
+    test('in an SVG parent: an element of the parent\'s namespace and name', () => {
+      const self = { h: '<circle r="1"></circle>' as unknown };
+      const calls = created(() => {
+        render(withSelf(compileNative('<svg><g>{{{this.h}}}</g></svg>', {}, TRUSTED_HTML_FLAGS), self));
+      });
+      // the `<g>` itself, and the scratch the HTML is parsed in once it is mounted
+      expect(count(calls, `${SVG}|g`)).toBe(2);
+    });
+
+    test('in an HTML parent that is no table: a table cell is parsed in an element of the parent\'s tag', () => {
+      const calls = created(() => {
+        render(withSelf(compileNative('<div>{{{this.h}}}</div>', {}, TRUSTED_HTML_FLAGS), { h: '<td>Yo</td>' }));
+      });
+      expect(count(calls, 'div')).toBe(2);
+      const plain = created(() => {
+        render(withSelf(compileNative('<p>{{{this.h}}}</p>', {}, TRUSTED_HTML_FLAGS), { h: '<b>Yo</b>' }));
+      });
+      // no table content: the parse against a `<template>` stands
+      expect(count(plain, 'p')).toBe(1);
+    });
+
+    test('an update in an SVG parent lands where the binding is', async () => {
+      const self = { h: '' as unknown, v: 'x' as unknown };
+      render(
+        withSelf(
+          compileNative(
+            '<svg><text>a</text>{{{this.h}}}<text>b</text><g><desc>c</desc>{{this.v}}<desc>d</desc></g></svg>',
+            {},
+            TRUSTED_HTML_FLAGS,
+          ),
+          self,
+        ),
+      );
+      const names = (selector: string) =>
+        Array.from(fixture.container.querySelector(selector)!.children, (child) => child.localName);
+      await set(self, 'h', '<circle></circle><rect></rect>');
+      expect(names('svg')).toEqual(['text', 'circle', 'rect', 'text', 'g']);
+      await set(self, 'v', new SafeString('<title>t</title>'));
+      expect(names('g')).toEqual(['desc', 'title', 'desc']);
+    });
+  });
+
+  describe('{{{value}}} with a DOM node', () => {
+    const inner = () =>
+      fixture.container.querySelector('p')!.innerHTML.replace(/<!--[^>]*-->/g, '');
+
+    test('the node is rendered itself; a string, a fragment and nothing replace it', async () => {
+      const b = fixture.document.createElement('b');
+      b.textContent = 'bold';
+      const self = { v: b as unknown };
+      render(withSelf(compileNative('<p>[{{{this.v}}}]</p>', {}, TRUSTED_HTML_FLAGS), self));
+      const p = fixture.container.querySelector('p')!;
+      expect(inner()).toBe('[<b>bold</b>]');
+      expect(p.querySelector('b')).toBe(b);
+
+      await set(self, 'v', '<i>html</i>');
+      expect(inner()).toBe('[<i>html</i>]');
+      expect(b.isConnected).toBe(false);
+
+      const fragment = fixture.document.createDocumentFragment();
+      const u = fixture.document.createElement('u');
+      u.textContent = '1';
+      const s2 = fixture.document.createElement('s');
+      s2.textContent = '2';
+      fragment.append(u, s2);
+      await set(self, 'v', fragment);
+      expect(inner()).toBe('[<u>1</u><s>2</s>]');
+      expect(p.querySelector('u')).toBe(u);
+
+      await set(self, 'v', undefined);
+      expect(inner()).toBe('[]');
+      expect(u.isConnected).toBe(false);
+
+      const text = fixture.document.createTextNode('text & node');
+      await set(self, 'v', text);
+      expect(p.textContent).toBe('[text & node]');
+      expect(text.parentNode).toBe(p);
+
+      await set(self, 'v', b);
+      expect(inner()).toBe('[<b>bold</b>]');
+      expect(p.querySelector('b')).toBe(b);
+    });
+
+    test('a constant node renders too', () => {
+      const node = fixture.document.createElement('em');
+      node.textContent = 'e';
+      render(compileNative('<p>{{{node}}}</p>', { node }, TRUSTED_HTML_FLAGS));
+      expect(fixture.container.querySelector('p')!.querySelector('em')).toBe(node);
     });
   });
 

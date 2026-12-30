@@ -115,6 +115,17 @@ describe('MathMLBrowserDOMApi', () => {
       api.insert(mrow, mn);
       expect(mrow.children.length).toBe(3);
     });
+
+    test('inserts before the anchor it is given', () => {
+      const mrow = api.element('mrow');
+      const first = api.element('mi');
+      const last = api.element('mn');
+      const between = api.element('mo');
+      api.insert(mrow, first);
+      api.insert(mrow, last);
+      api.insert(mrow, between, last);
+      expect(Array.from(mrow.children)).toEqual([first, between, last]);
+    });
   });
 
   describe('destroy', () => {
