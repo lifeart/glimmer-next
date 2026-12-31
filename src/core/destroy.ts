@@ -209,11 +209,22 @@ function runDestructorsSync(
       if (firstError === undefined) firstError = e;
     }
     if (nodesToRemove) {
+      const first = stack.length;
       for (const childId of nodesToRemove) {
         const instance = TREE.get(childId);
         // Skip if instance doesn't exist or destruction has already started
         if (instance && !isDestructionStarted(instance)) {
           stack.push(instance);
+        }
+      }
+      if (EMBER_NATIVE) {
+        // Glimmer destroys the children of a block in the order it created
+        // them. The walk takes the last one pushed first: turn the children
+        // around, in place, so that the first one created is on top.
+        for (let i = first, j = stack.length - 1; i < j; i++, j--) {
+          const last = stack[j]!;
+          stack[j] = stack[i]!;
+          stack[i] = last;
         }
       }
     }
