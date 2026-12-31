@@ -9,6 +9,8 @@
  * the component of the first value for good: `set(this, 'value', Other)`
  * dirties the property's tag, which nothing had consumed. Glimmer's invocation
  * reads the path through a reference, which consumes the tag of each member.
+ * The same holds for a path of a block param (`<item.component />` in an
+ * `{{#each}}` row) and of a `{{#let}}` name.
  */
 import { describe, test, expect } from 'vitest';
 import { compile } from '../compile';
@@ -59,6 +61,25 @@ describe('EMBER_PROPERTY_TAGS: the tag path of a dynamic component is tapped', (
       '$_dc(() => $__tag($a["my-model"], "component"), '
     );
     expect(code('<@component />', NATIVE)).toContain('$_dc(() => $a.component, ');
+  });
+
+  test('a path of a block param is tapped, in both forms', () => {
+    const c = code(
+      '{{#each this.items as |item|}}<item.component />{{component item.component}}{{/each}}',
+      NATIVE
+    );
+    expect(c).not.toMatch(/\$_dc\(\(\) => item[^,]*\.component,/);
+    expect(c.match(/\$_dc\(\(\) => \$__tag\([^,]*\bitem\b[^,]*, "component"\), /g)).toHaveLength(2);
+  });
+
+  test('a path of a {{#let}} name is tapped', () => {
+    const c = code('{{#let this.model as |m|}}<m.component />{{/let}}', NATIVE);
+    expect(c).not.toMatch(/\$_dc\(\(\) => m[^,]*\.component,/);
+    expect(c).toMatch(/\$_dc\(\(\) => \$__tag\(m\(\), "component"\), /);
+  });
+
+  test('a path whose head is not in scope stays as it is written', () => {
+    expect(code('<foo.bar />', NATIVE)).toContain('$_dc(() => foo.bar, ');
   });
 
   test('the tag path stays the debug label', () => {
