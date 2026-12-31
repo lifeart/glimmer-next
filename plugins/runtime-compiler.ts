@@ -40,7 +40,13 @@
  * Using eval with untrusted input is a security risk.
  */
 
-import { compile as compilerCompile, type CompileOptions, type CompileResult, type AstTransform } from './compiler/index';
+import {
+  compile as compilerCompile,
+  type CompileOptions,
+  type CompileResult,
+  type AstTransform,
+  type HostFeature,
+} from './compiler/index';
 import { SYMBOLS, CONSTANTS, EVENT_TYPE, MOUNT_SYMBOL } from './symbols';
 import { type Flags, defaultFlags } from './flags';
 import { buildTemplateTagFunction, templateScopeNames } from './template-wrapper';
@@ -372,6 +378,15 @@ export interface TemplateSource {
    * see the assembler's `mountRuntime` and `keywordRuntime`).
    */
   hostNames: readonly string[];
+  /**
+   * The features `source` needs that the gxt runtime asks its host for
+   * (CompileResult.usedHostFeatures): `byName`, `eachIn`, `debugger`. A host
+   * that registers the hook of a feature only where it is used registers it
+   * before it renders the template (an AOT module imports the host's module
+   * for the feature instead, see the assembler's `byNameRuntime`,
+   * `eachInRuntime` and `debuggerRuntime`).
+   */
+  hostFeatures: readonly HostFeature[];
   /** The compiled body (`const roots = …`). */
   code: string;
   errors: CompileResult['errors'];
@@ -411,6 +426,7 @@ export function compileTemplateSource(
         : buildTemplateTagFunction(result, flags, { templateName: options.templateName }),
     scopeNames: templateScopeNames(flags),
     hostNames: [...(result.usedMount ? [MOUNT_SYMBOL] : []), ...result.usedKeywords],
+    hostFeatures: result.usedHostFeatures,
     code: result.code,
     errors: result.errors,
     warnings: result.warnings,

@@ -691,6 +691,21 @@ export interface CompileResult {
    */
   readonly usedKeywords: readonly string[];
   /**
+   * Ground truth: the host features this template needs when it renders, each
+   * of which the gxt runtime asks its host for through a host hook:
+   *   - `byName`: names resolved by the host (EMBER_LOOSE_COMPONENTS and a
+   *     `strictMode: false` template: a free component, helper or modifier
+   *     name, a `component` / `helper` / `modifier` keyword given a string);
+   *   - `eachIn`: the entries of an `{{#each-in}}` source (`$__eachIn`,
+   *     EMBER_NATIVE);
+   *   - `debugger`: the `{{debugger}}` statement.
+   * In this order. A host that implements one in a module of its own names
+   * the module to the module assembler (`byNameRuntime`, `eachInRuntime`,
+   * `debuggerRuntime`), which imports it into the modules that need it; a
+   * runtime host reads `TemplateSource.hostFeatures`.
+   */
+  readonly usedHostFeatures: readonly HostFeature[];
+  /**
    * Ground-truth preamble flags (see CompilerContext): `true` when the
    * compiled output actually references the corresponding wrapper-injected
    * local. Consumers (the runtime compiler in plugins/runtime-compiler.ts
@@ -952,6 +967,12 @@ export interface CompileOptions {
 // ============================================================================
 // Namespace Types
 // ============================================================================
+
+/**
+ * A feature of a template that the gxt runtime asks its host for
+ * (CompileResult.usedHostFeatures).
+ */
+export type HostFeature = 'byName' | 'eachIn' | 'debugger';
 
 /**
  * XML namespaces for elements.

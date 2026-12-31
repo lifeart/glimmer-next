@@ -296,6 +296,14 @@ export interface CompilerContext {
   usedKeywords: Set<string>;
 
   /**
+   * Ground truth: set by the value serializers when the template reads the
+   * entries of an `{{#each-in}}` source (`$__eachIn`) / has a `{{debugger}}`
+   * statement (CompileResult.usedHostFeatures).
+   */
+  usedEachIn: boolean;
+  usedDebugger: boolean;
+
+  /**
    * EMBER_KEYWORDS: the first argument of the `fn` call whose arguments are
    * being visited, or null. A `(mut path)` that is this node is the function
    * `fn` calls, not the value of the path (visitors/keywords.ts).
@@ -448,6 +456,8 @@ export function createContext(
     usedItemRefs: false,
     usedMount: false,
     usedKeywords: new Set(),
+    usedEachIn: false,
+    usedDebugger: false,
     fnCallback: null,
     usedArgsAlias: false,
     usedSlots: false,
