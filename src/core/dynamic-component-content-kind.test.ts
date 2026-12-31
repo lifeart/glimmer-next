@@ -151,7 +151,7 @@ describe('a dynamic component whose content changed its kind (Ember native runti
     expect(html()).toBe('');
   });
 
-  test('the invocation is destroyed with the first definition in place: its value changes nothing', async () => {
+  test('the invocation is destroyed with the first definition in place: its value writes nothing', async () => {
     const node = fixture.document.createElement('p');
     const value = cell<unknown>('text');
     const Content = compile('{{value.value}}', { value });
@@ -160,20 +160,23 @@ describe('a dynamic component whose content changed its kind (Ember native runti
     value.update(node);
     await settle();
     expect(html()).toBe('[<p></p>]');
+    // The text node the binding writes a text value to: empty while the value
+    // is a node, which is rendered before it.
+    const anchor = node.nextSibling as Text;
+    expect(anchor.nodeType).toBe(3);
+    expect(anchor.textContent).toBe('');
 
     destroy();
     expect(html()).toBe('');
     expect(node.isConnected).toBe(false);
 
-    value.update('text');
+    value.update('later');
     await settle();
-    value.update(node);
-    await settle();
+    expect(anchor.textContent).toBe('');
     expect(html()).toBe('');
-    expect(node.isConnected).toBe(false);
   });
 
-  test('the content is the value: another definition takes its place after a node became text', async () => {
+  test('a text value of the definition that was replaced writes nothing', async () => {
     const node = fixture.document.createElement('p');
     const value = cell<unknown>(node);
     const Content = compile('{{value.value}}', { value });
@@ -185,16 +188,78 @@ describe('a dynamic component whose content changed its kind (Ember native runti
     value.update('text');
     await settle();
     expect(html()).toBe('[text]');
+    const text = Array.from(fixture.container.childNodes).find(
+      (child) => child.nodeType === 3 && child.textContent === 'text',
+    ) as Text;
+    expect(text).toBeDefined();
 
     current.update(Plain);
     await settle();
     expect(html()).toBe('[Plain]');
+    expect(text.isConnected).toBe(false);
+
+    value.update('changed');
+    await settle();
+    expect(text.textContent).toBe('text');
+    expect(html()).toBe('[Plain]');
 
     current.update(Content);
     await settle();
-    expect(html()).toBe('[text]');
+    expect(html()).toBe('[changed]');
 
     destroy();
     expect(html()).toBe('');
   });
+
+  // The parent keeps the reference of the invocation among its roots. A block
+  // destroys its roots one by one, the reference with them: it must not have
+  // been destroyed already when the first definition was replaced.
+  for (const [name, open, close, hide] of [
+    ['an {{#if}} branch', '{{#if shown.value}}', '{{/if}}', (state: any) => state.shown.update(false)],
+    [
+      'an {{#each}} row',
+      '{{#each rows.value as |row|}}',
+      '{{/each}}',
+      (state: any) => state.rows.update([]),
+    ],
+  ] as const) {
+    test(`a replaced definition in ${name}: the block is torn down once, without a second destroy`, async () => {
+      const node = fixture.document.createElement('p');
+      const value = cell<unknown>('text');
+      const Content = compile('{{value.value}}', { value });
+      const Plain = compile('<b>Plain</b>');
+      const current = cell<unknown>(Content);
+      const state = { shown: cell(true), rows: cell([{ id: 1 }]) };
+      const destroy = mount(`[${open}<current.value />${close}]`, { current, ...state });
+      value.update(node);
+      await settle();
+      expect(html()).toBe('[<p></p>]');
+
+      const logged: string[] = [];
+      const saved = { info: console.info, error: console.error, warn: console.warn };
+      const record = (...args: unknown[]) => void logged.push(args.map(String).join(' '));
+      console.info = record;
+      console.error = record;
+      console.warn = record;
+      try {
+        current.update(Plain);
+        await settle();
+        expect(html()).toBe('[<b>Plain</b>]');
+
+        hide(state);
+        await settle();
+        expect(html()).toBe('[]');
+
+        value.update('later');
+        await settle();
+        expect(html()).toBe('[]');
+        destroy();
+      } finally {
+        Object.assign(console, saved);
+      }
+      expect(html()).toBe('');
+      expect(logged.filter((line) => line.includes('destroyed'))).toEqual([]);
+    });
+  }
 });
+

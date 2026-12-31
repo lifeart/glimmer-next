@@ -55,7 +55,7 @@ import {
   Destructors,
   registerDestructor,
   registerDestructorBatch,
-  destroySync,
+  releaseDestructors,
 } from './glimmer/destroyable';
 import { HTMLBrowserDOMApi } from '@/core/dom-api';
 import { $_argThunk, isArgThunk, argSource } from '@/core/helpers/-private';
@@ -3079,13 +3079,9 @@ export function $_dc(
   // change of its value writes to removed nodes, and a content unit it still
   // holds (EMBER_NATIVE) is torn down by a tree id that the incoming render
   // has been given since, which removes what that render shows.
-  let firstBound = true;
-  const releaseFirst = () => {
-    if (firstBound) {
-      firstBound = false;
-      destroySync(refResult);
-    }
-  };
+  // The reference itself is not destroyed: the parent holds it for as long as
+  // the invocation lives (a branch or a row destroys it with its other roots).
+  const releaseFirst = () => releaseDestructors(refResult);
   const render = (value: any) => {
     if (_cmp.isConst) {
       return component(value, args, ctx);

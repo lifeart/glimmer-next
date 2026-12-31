@@ -108,6 +108,30 @@ export function destroySync(ctx: object) {
     reportDestructionError(firstError);
   }
 }
+/**
+ * Runs the destructors registered for `ctx` and forgets them. `ctx` is not
+ * marked destroyed: it stays what it was to whoever holds it, and a later
+ * destroy of it runs what was registered since.
+ */
+export function releaseDestructors(ctx: object) {
+  const destructors = $dfi.get(ctx);
+  if (destructors === undefined) {
+    return;
+  }
+  $dfi.delete(ctx);
+  let firstError: unknown = undefined;
+  for (let i = 0; i < destructors.length; i++) {
+    try {
+      destructors[i]();
+    } catch (e) {
+      if (firstError === undefined) firstError = e;
+    }
+  }
+  releaseDestructorArray(destructors);
+  if (firstError !== undefined) {
+    reportDestructionError(firstError);
+  }
+}
 export function destroy(ctx: object, promises: Array<Promise<void>> = []) {
   if (import.meta.env.DEV) {
     if (destroyedObjects.has(ctx)) {
