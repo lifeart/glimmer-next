@@ -86,6 +86,16 @@ export function destroySync(ctx: object) {
     DESTROYED_NODES.set(ctx, new Error('here').stack);
   }
   destroyedObjects.add(ctx);
+  releaseDestructors(ctx);
+}
+
+/**
+ * Runs the destructors registered for `ctx` and forgets them. `ctx` is not
+ * marked destroyed: it stays what it was to whoever holds it, and a later
+ * destroy of it runs what was registered since. `destroySync` is this, after
+ * it has marked `ctx`.
+ */
+export function releaseDestructors(ctx: object) {
   const destructors = $dfi.get(ctx);
   if (destructors === undefined) {
     return;

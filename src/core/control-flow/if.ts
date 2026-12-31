@@ -545,7 +545,9 @@ export class IfCondition {
       this.prevComponent =
         WITH_EMBER_INTEGRATION && !EMBER_NATIVE
           ? renderKeepingPartialBranch(this, nextBranch)
-          : nextBranch(this);
+          : EMBER_NATIVE
+            ? renderDestroyingPartialBranch(this, nextBranch)
+            : nextBranch(this);
     } finally {
       setParentContext(null);
     }
@@ -691,6 +693,43 @@ function renderKeepingPartialBranch(
     throw error;
   } finally {
     closeBranchJournal(mark);
+  }
+}
+
+/**
+ * EMBER_NATIVE: render a branch of `block`. When it throws, the components it
+ * created before the error are destroyed with it, as Glimmer destroys what a
+ * block rendered when the block's render fails. A component joins the tree of
+ * the block it renders in as it starts, so they are the block's tree children
+ * the render added. Nothing remembers them otherwise: the block has no branch
+ * to tear down, and they would live until the render the block is in is
+ * destroyed, with their destructors. (None of the branch's nodes is in the
+ * document: they are inserted once the branch has rendered.)
+ */
+function renderDestroyingPartialBranch(
+  block: IfCondition,
+  nextBranch: (ifContext: IfCondition) => GenericReturnType,
+): GenericReturnType {
+  const id = block[COMPONENT_ID_PROPERTY];
+  const before = CHILD.get(id);
+  const childrenBefore = before === undefined || before.size === 0 ? null : new Set(before);
+  try {
+    return nextBranch(block);
+  } catch (error) {
+    const children = CHILD.get(id);
+    if (children !== undefined) {
+      const created: ComponentLike[] = [];
+      for (const childId of children) {
+        if (childrenBefore !== null && childrenBefore.has(childId)) continue;
+        const child = TREE.get(childId);
+        if (child !== undefined) created.push(child);
+      }
+      if (created.length > 0) {
+        unregisterFromParent(created);
+        destroyElementSync(created, false, block.api);
+      }
+    }
+    throw error;
   }
 }
 

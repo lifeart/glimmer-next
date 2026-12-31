@@ -39,7 +39,7 @@ import {
   registerLeafOwnersForFormula,
   getTracker,
 } from '@/core/reactive';
-import { opcodeFor, opcodeForCreatedContent, checkOpcode, bindOpcode } from '@/core/vm';
+import { opcodeFor, opcodeForValue, opcodeForCreatedContent, checkOpcode, bindOpcode } from '@/core/vm';
 import {
   SyncListComponent,
   AsyncListComponent,
@@ -55,6 +55,7 @@ import {
   Destructors,
   registerDestructor,
   registerDestructorBatch,
+  releaseDestructors,
 } from './glimmer/destroyable';
 import { HTMLBrowserDOMApi } from '@/core/dom-api';
 import { $_argThunk, isArgThunk, argSource } from '@/core/helpers/-private';
@@ -327,10 +328,27 @@ export function $_helperHelper(params: any[], hash: Record<string, unknown>, ctx
 /**
  * Resolve a value for attribute/property binding, preserving reactivity.
  */
+// What `resolveBindingValue` returns. Under EMBER_NATIVE a reactive binding
+// that was read here carries `first`, the value of that read, for the
+// binding's first apply: Glimmer evaluates a binding once when it creates it,
+// and read a second time by the opcode, a getter runs twice. (A binding given
+// as a tag was not read: it has no `first`. Other builds return the two
+// fields.)
+type BindingValue = { result: unknown; isReactive: boolean; first?: unknown };
+
+// `opcodeFor` for the reactive binding `resolved`: its first apply takes the
+// value that was read when it was resolved, where there is one.
+function opcodeForBinding(resolved: BindingValue, op: (value: unknown) => void) {
+  if (EMBER_NATIVE && 'first' in resolved) {
+    return opcodeForValue(resolved.result as AnyCell, op, resolved.first);
+  }
+  return opcodeFor(resolved.result as AnyCell, op);
+}
+
 function resolveBindingValue(
   value: unknown,
   debugName: string
-): { result: unknown; isReactive: boolean } {
+): BindingValue {
   if (isFn(value)) {
     const f = formula(() => deepFnValue(value as Function), debugName);
     // A fresh formula's `isConst` is the default `false` until its `.value` has
@@ -341,7 +359,17 @@ function resolveBindingValue(
     // `set()`. Force the `isConst` computation, and when it really is const +
     // empty, materialize the leaf cell and re-wrap so the binding becomes
     // genuinely reactive.
-    const v0 = f.value; // side effect: computes f.isConst + relatedCells
+    // (EMBER_NATIVE: read as an opcode reads it, which is the read that
+    // subscribes the formula to its cells; the binding's first apply then takes
+    // this value, see `opcodeForBinding`.)
+    let v0: unknown;
+    if (EMBER_NATIVE) {
+      checkOpcode(f, (value) => {
+        v0 = value;
+      });
+    } else {
+      v0 = f.value; // side effect: computes f.isConst + relatedCells
+    }
     if (f.isConst) {
       if (
         (v0 === null || v0 === undefined || v0 === '') &&
@@ -349,10 +377,19 @@ function resolveBindingValue(
       ) {
         f.destroy();
         const f2 = formula(() => deepFnValue(value as Function), debugName);
-        f2.value;
+        let v2: unknown;
+        if (EMBER_NATIVE) {
+          checkOpcode(f2, (value) => {
+            v2 = value;
+          });
+        } else {
+          v2 = f2.value;
+        }
         if (!f2.isConst) {
           registerLeafOwnersForFormula(f2);
-          return { result: f2, isReactive: true };
+          return EMBER_NATIVE
+            ? { result: f2, isReactive: true, first: v2 }
+            : { result: f2, isReactive: true };
         }
         const v2b = f2.value;
         f2.destroy();
@@ -364,7 +401,9 @@ function resolveBindingValue(
     // Reactive: register leaf-object owners so a nested-property `set()` on a
     // held object (e.g. `this.nullObject.message`) dirties this cell.
     registerLeafOwnersForFormula(f);
-    return { result: f, isReactive: true };
+    return EMBER_NATIVE
+      ? { result: f, isReactive: true, first: v0 }
+      : { result: f, isReactive: true };
   }
 
   const result = $_TO_VALUE(value);
@@ -437,7 +476,8 @@ export function $prop(
     $attr(api, element as HTMLElement, key, value, destructors);
     return;
   }
-  const { result, isReactive } = resolveBindingValue(value, `${key}-prop`);
+  const resolved = resolveBindingValue(value, `${key}-prop`);
+  const { result, isReactive } = resolved;
 
   if (isEmpty(result)) {
     return;
@@ -485,7 +525,7 @@ export function $prop(
     let firstWrite = emptyInputValueAttr;
     let written = false;
     destructors.push(
-      opcodeFor(result as AnyCell, (resolvedValue) => {
+      opcodeForBinding(resolved, (resolvedValue) => {
         // Host normalize seam, prop side (isProp=true). Unregistered =>
         // `hook === null` => `normalized === resolvedValue` (byte-identical).
         // Props apply the returned value as-is (no remove sentinel); hosts
@@ -636,14 +676,15 @@ export function $nativeClass(
   value: unknown,
   destructors: Destructors,
 ) {
-  const { result, isReactive } = resolveBindingValue(value, 'class-attr');
+  const resolved = resolveBindingValue(value, 'class-attr');
+  const { result, isReactive } = resolved;
   if (!isReactive) {
     $attr(api, element, 'class', result, destructors);
     return;
   }
   let applied: unknown = NOT_APPLIED;
   destructors.push(
-    opcodeFor(result as AnyCell, (resolvedValue) => {
+    opcodeForBinding(resolved, (resolvedValue) => {
       const hook = WITH_EMBER_INTEGRATION ? hostNormalizeAttrValue : null;
       const normalized =
         hook === null ? resolvedValue : hook('class', resolvedValue, element, false);
@@ -755,7 +796,8 @@ export function $attr(
   value: unknown,
   destructors: Destructors,
 ) {
-  const { result, isReactive } = resolveBindingValue(value, `${key}-attr`);
+  const resolved = resolveBindingValue(value, `${key}-attr`);
+  const { result, isReactive } = resolved;
 
   if (isEmpty(result)) {
     return;
@@ -763,7 +805,7 @@ export function $attr(
 
   if (isReactive) {
     destructors.push(
-      opcodeFor(result as AnyCell, (resolvedValue) => {
+      opcodeForBinding(resolved, (resolvedValue) => {
         // Host attr-normalization seam (see HostHooks.normalizeAttrValue).
         // Unregistered => `hook === null` => byte-identical original write.
         // Renormalizes on EVERY reactive re-apply, not just initial render.
@@ -3070,6 +3112,17 @@ export function $_dc(
   // the slot the component renders the block in, and goes with the
   // component.) An invocation whose value never changes renders in `ctx`.
   let scope: ComponentLike | null = null;
+  // The parent renders the reference this returns (`refResult`), so what the
+  // first definition renders binds to the reference: the destructors of its
+  // root-level bindings are registered on it, not on the component. They are
+  // run when the definition is replaced, and with the invocation. Left
+  // registered, a binding of the outgoing component stays subscribed: a later
+  // change of its value writes to removed nodes, and a content unit it still
+  // holds (EMBER_NATIVE) is torn down by a tree id that the incoming render
+  // has been given since, which removes what that render shows.
+  // The reference itself is not destroyed: the parent holds it for as long as
+  // the invocation lives (a branch or a row destroys it with its other roots).
+  const releaseFirst = () => releaseDestructors(refResult);
   const render = (value: any) => {
     if (_cmp.isConst) {
       return component(value, args, ctx);
@@ -3127,6 +3180,7 @@ export function $_dc(
       const parent = api.parent(target!)!;
       api.insert(parent, newTarget, target);
       const outgoing = scope;
+      releaseFirst();
       unregisterFromParent(result);
       destroyElementSync(result, false, api);
       // The outgoing placeholder was popped off the destroyed result, so its
@@ -3157,6 +3211,7 @@ export function $_dc(
     registerDestructor(ctx, destructor);
     registerDestructor(ctx, () => {
       _cmp.destroy();
+      releaseFirst();
     });
   } else {
     _cmp.destroy();
