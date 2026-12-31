@@ -1047,7 +1047,21 @@ function buildComponentCall(
         dynamicTag = emittedHead + dynamicTag.slice(head.length);
       }
     }
-    const tagRef = B.runtimeRef(dynamicTag, tagRange);
+    // Ember native (EMBER_PROPERTY_TAGS): the members of a `this.*` or
+    // `@arg.*` tag path are read through the property-tag tap, as the paths of
+    // a template's values and the name of a dynamic modifier are. Read as
+    // plain members (`$s.value`), a property that is not tracked consumes no
+    // tag: the invocation never follows a `set(this, 'value', Other)`, nor a
+    // property of an argument's value (`<@model.component />`).
+    let tagRef: JSExpression = B.runtimeRef(dynamicTag, tagRange);
+    if (ctx.flags.EMBER_PROPERTY_TAGS && !/[?[]/.test(tag)) {
+      if (tag.startsWith('this.')) {
+        tagRef = buildPathExpression(ctx, path(tag, false, tagRange), false, ctxName);
+      } else if (tag.startsWith('@') && tag.includes('.')) {
+        const parts = tag.slice(1).split('.').map((name) => ({ name }));
+        tagRef = buildPathExpression(ctx, path(dynamicTag, true, tagRange, parts), false, ctxName);
+      }
+    }
     const tagGetter = B.reactiveGetter(tagRef, tagRange);
     const dcArgs: JSExpression[] = [tagGetter, argsExpr, B.id(ctxName)];
     if (emitForwardedProps) {
