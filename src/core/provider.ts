@@ -1,9 +1,8 @@
 import { $_GET_ARGS, Root } from '@/core/dom';
 import { hbs } from '@/core/template';
 import { getContext, provideContext, RENDERING_CONTEXT, ROOT_CONTEXT, API_FACTORY_CONTEXT } from './context';
-import { SVGBrowserDOMApi } from './svg-api';
+import { ForeignBrowserDOMApi } from './foreign-api';
 import { HTMLBrowserDOMApi } from './dom-api';
-import { MathMLBrowserDOMApi } from './math-api';
 import { NS_SVG, NS_MATHML } from './namespaces';
 import type { ApiFactoryWrapper } from './ssr/rehydration';
 import type { DOMApi } from './types';
@@ -46,23 +45,23 @@ const HTML_ENCODING = /^(text\/html|application\/xhtml\+xml)$/i;
 export function domApiFor(parent: Node, document: Document, current?: unknown): DOMApi {
   const { namespaceURI, localName } = parent as Element;
   const name = localName ? localName.toLowerCase() : '';
-  let api: unknown;
-  if (namespaceURI === NS_SVG) {
-    if (!SVG_HTML_CONTENT.test(name)) {
-      api = current instanceof SVGBrowserDOMApi ? current : new SVGBrowserDOMApi(document);
-    }
-  } else if (
-    namespaceURI === NS_MATHML &&
-    !MATHML_HTML_CONTENT.test(name) &&
-    !(
-      name === 'annotation-xml' &&
-      HTML_ENCODING.test((parent as Element).getAttribute('encoding') || '')
-    )
-  ) {
-    api = current instanceof MathMLBrowserDOMApi ? current : new MathMLBrowserDOMApi(document);
-  }
-  return (api ??
-    (current instanceof HTMLBrowserDOMApi ? current : defaultDomApi(document))) as DOMApi;
+  const foreign =
+    namespaceURI === NS_SVG
+      ? !SVG_HTML_CONTENT.test(name)
+      : namespaceURI === NS_MATHML &&
+        !MATHML_HTML_CONTENT.test(name) &&
+        !(
+          name === 'annotation-xml' &&
+          HTML_ENCODING.test((parent as Element).getAttribute('encoding') || '')
+        );
+  const api: unknown = foreign
+    ? current instanceof ForeignBrowserDOMApi && current.ns === namespaceURI
+      ? current
+      : new ForeignBrowserDOMApi(document, namespaceURI!)
+    : current instanceof HTMLBrowserDOMApi
+      ? current
+      : defaultDomApi(document);
+  return api as DOMApi;
 }
 
 export function SVGProvider() {
@@ -73,7 +72,7 @@ export function SVGProvider() {
   // @ts-expect-error typings error
   // API_FACTORY_CONTEXT is optional - only provided during SSR rehydration
   const factoryWrapper = getContext<ApiFactoryWrapper>(this, API_FACTORY_CONTEXT, false);
-  const api = factoryWrapper?.factory(NS_SVG) ?? new SVGBrowserDOMApi(root.document);
+  const api = factoryWrapper?.factory(NS_SVG) ?? new ForeignBrowserDOMApi(root.document, NS_SVG);
   // @ts-expect-error typings error
   provideContext(this, RENDERING_CONTEXT, api);
   return hbs`{{yield}}`;
@@ -101,7 +100,7 @@ export function MathMLProvider() {
   // @ts-expect-error typings error
   // API_FACTORY_CONTEXT is optional - only provided during SSR rehydration
   const factoryWrapper = getContext<ApiFactoryWrapper>(this, API_FACTORY_CONTEXT, false);
-  const api = factoryWrapper?.factory(NS_MATHML) ?? new MathMLBrowserDOMApi(root.document);
+  const api = factoryWrapper?.factory(NS_MATHML) ?? new ForeignBrowserDOMApi(root.document, NS_MATHML);
   // @ts-expect-error typings error
   provideContext(this, RENDERING_CONTEXT, api);
   return hbs`{{yield}}`;

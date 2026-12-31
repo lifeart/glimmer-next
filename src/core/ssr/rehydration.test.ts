@@ -23,6 +23,7 @@ import { HTMLBrowserDOMApi, DOMApi } from '../dom-api';
 import { SUSPENSE_CONTEXT, followPromise } from '../suspense-utils';
 import { HTMLRehydrationBrowserDOMApi } from './rehydration-dom-api';
 import { SVGBrowserDOMApi } from '../svg-api';
+import { ForeignBrowserDOMApi } from '../foreign-api';
 import {
   RENDERED_NODES_PROPERTY,
   PARENT,
@@ -587,15 +588,19 @@ describe('API Factory in Rehydration', () => {
     const api = new SVGRehydrationBrowserDOMApi(document);
     expect(api.toString()).toBe('hydration-svg:dom-api');
 
-    // Simulate the upgrade that happens in withRehydration
-    Object.getOwnPropertyNames(SVGBrowserDOMApi.prototype).forEach((key) => {
+    // Simulate the upgrade that happens in withRehydration: the methods of
+    // the foreign-content api, which read the namespace.
+    Object.getOwnPropertyNames(ForeignBrowserDOMApi.prototype).forEach((key) => {
       if (key !== 'constructor') {
         // @ts-expect-error props
-        api[key] = SVGBrowserDOMApi.prototype[key];
+        api[key] = ForeignBrowserDOMApi.prototype[key];
       }
     });
+    (api as unknown as { ns: string }).ns = NS_SVG;
 
     expect(api.toString()).toBe('svg:dom-api');
+    expect(api.element('g').namespaceURI).toBe(NS_SVG);
+    expect(new SVGBrowserDOMApi(document).toString()).toBe('svg:dom-api');
   });
 });
 
