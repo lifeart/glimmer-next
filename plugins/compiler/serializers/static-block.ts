@@ -183,6 +183,9 @@ function walkElement(
 ): boolean {
   const tag = node.tag;
   if (isRuntimeTag(tag)) return false;
+  // Ember loose mode: a component the host resolves by name (`<Row />` is
+  // `row`) is no element, though its name reads like a tag when it has no dash.
+  if (node.byName === true || node.compatComponent === true) return false;
   if (typeof tag !== 'string' || !SAFE_TAG_RE.test(tag)) return false;
   if (UNSAFE_TAGS.has(tag)) return false;
   // Context-sensitive placement: <template> content parsing handles tr/td/th
