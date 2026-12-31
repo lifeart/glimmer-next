@@ -63,6 +63,32 @@ describe('G6 EMBER_SELF: `this` heads read the template self', () => {
     expect(c).not.toContain('__gxtSelfString__');
   });
 
+  // A component is its own render node (`$_self(node)` is the node), and a
+  // content getter that returns a render node renders that node: `() => $s`
+  // rendered the template inside itself until the stack ran out. Glimmer
+  // renders the self as its string, and nothing for a template without one.
+  test('{{this}} in content position is the text of the self, wherever it is', () => {
+    const text = '() => $s == null ? "" : `${$s}`';
+    expect(code('{{this}}', SELF)).toContain(text);
+    expect(code('<p>{{this}}</p>', SELF)).toContain(text);
+    expect(code('{{#if this.on}}{{this}}{{/if}}', SELF)).toContain(text);
+    expect(compiled('{{this}}', SELF).usedSelf).toBe(true);
+  });
+
+  test('{{this}} as a value is the self itself', () => {
+    const c = code('<Foo @value={{this}} title={{this}} />{{fmt this}}{{yield this}}', SELF, [
+      'Foo',
+      'fmt',
+    ]);
+    expect(c).not.toContain('`${$s}`');
+    expect(c).toContain('$s');
+  });
+
+  test('flag off: {{this}} is as before', () => {
+    expect(code('{{this}}', NATIVE)).not.toContain('`${');
+    expect(code('{{this}}', { WITH_EMBER_INTEGRATION: false })).not.toContain('`${');
+  });
+
   test('this-headed callees: helper, modifier, dynamic component', () => {
     const c = code('{{this.helper 1}}<div {{this.mod 2}}></div><this.Comp @x={{1}} />', SELF);
     expect(c).toContain('$_maybeHelper($s.helper, [1], {}, this, 0)');

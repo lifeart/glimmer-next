@@ -29,7 +29,7 @@ import {
   buildControl,
   setControlDependencies,
 } from './control';
-import { serializeValue, buildValue, buildPathExpression } from './value';
+import { serializeValue, buildValue, buildPathExpression, selfRootName } from './value';
 import { inTemplateOrder } from './template-order';
 import { B, type JSExpression } from '../builder';
 
@@ -77,6 +77,17 @@ export function build(
   // SerializedValue (expression)
   if (isSerializedValue(child)) {
     if (child.kind === 'path') {
+      // Ember (EMBER_SELF): a bare `{{this}}` renders the self as text, as
+      // Glimmer does: its string, and nothing for a template without a self.
+      // A component is its own render node, and a content getter that returns
+      // a render node renders that node, here the template inside itself.
+      if (ctx.flags.EMBER_SELF && child.expression === 'this') {
+        const self = selfRootName(ctx);
+        return B.reactiveGetter(
+          B.raw(`${self} == null ? "" : \`\${${self}}\``, child.sourceRange),
+          child.sourceRange
+        );
+      }
       // Text-rendered path values can safely unwrap known Cell/MergedCell
       // values to avoid runtime deep resolution overhead.
       return buildPathExpression(

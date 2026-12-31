@@ -92,6 +92,58 @@ describe('EMBER_SELF + EMBER_PROPERTY_TAGS at runtime', () => {
     expect(Object.keys(self)).toEqual(['name', 'model']);
   });
 
+  // A component that is its own render node (no `$SELF`): the Ember host
+  // renders a Glimmer component so.
+  function ownNode(tpl: unknown, members: object = {}) {
+    return function OwnNodeComponent() {
+      return Object.assign(Object.create(members), {
+        [COMPONENT_ID_PROPERTY]: cId(),
+        [$template]: tpl,
+      });
+    };
+  }
+
+  test('{{this}} of a component that is its own render node renders its string', () => {
+    const members = {
+      toString() {
+        return 'special sauce';
+      },
+    };
+    for (const [tpl, html] of [
+      ['{{this}}', 'special sauce'],
+      ['<p>{{this}}</p>', '<p>special sauce</p>'],
+      ['[{{this}}|{{this}}]', '[special sauce|special sauce]'],
+    ] as const) {
+      const { parent } = render(ownNode(compileNative(tpl), members));
+      // Without the comments gxt keeps and the ids it gives elements in development.
+      expect(
+        fixture.container.innerHTML.replace(/<!--.*?-->/g, '').replace(/ data-node-id="\d+"/g, ''),
+      ).toBe(html);
+      destroyElementSync(parent, false, fixture.api);
+      expect(fixture.container.innerHTML).toBe('');
+    }
+  });
+
+  test('{{this}} renders the string of a self that is not the node, and nothing without a self', () => {
+    const self = {
+      toString() {
+        return 'a controller';
+      },
+    };
+    const first = render(withSelf(compileNative('<p>{{this}}</p>'), self));
+    expect(fixture.container.querySelector('p')!.textContent).toBe('a controller');
+    destroyElementSync(first.parent, false, fixture.api);
+
+    render(function NoSelf() {
+      return {
+        [COMPONENT_ID_PROPERTY]: cId(),
+        [$SELF]: null,
+        [$template]: compileNative('<p>{{this}}</p>'),
+      };
+    });
+    expect(fixture.container.querySelector('p')!.textContent).toBe('');
+  });
+
   test('without a host getProp hook a tap consumes gxt tagFor: dirtyCell re-renders', async () => {
     (HOST_HOOKS as Record<string, unknown>).getProp = undefined;
     registerHostHooks({});
