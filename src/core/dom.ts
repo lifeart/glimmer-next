@@ -2651,10 +2651,7 @@ function ifCond(
   {
     const cond = instance.condition as { isConst?: boolean };
     if (cond && cond.isConst !== true) {
-      const _reg =
-        HOST_HOOKS.registerListMarker ??
-        (globalThis as { __gxtRegisterListMarker?: (m: Comment) => void })
-          .__gxtRegisterListMarker;
+      const _reg = HOST_HOOKS.registerListMarker;
       if (_reg) {
         _reg(placeholder);
       }

@@ -48,9 +48,7 @@ export function takeRenderingControl() {
 export function scheduleRevalidate() {
   // External sync hook: allows Ember integration to bypass async scheduling
   // When set, the hook is responsible for calling syncDom() at the right time
-  const externalSchedule =
-    HOST_HOOKS.scheduleRevalidate ??
-    (globalThis as any).__gxtExternalSchedule;
+  const externalSchedule = HOST_HOOKS.scheduleRevalidate;
   if (externalSchedule) {
     externalSchedule();
     return;

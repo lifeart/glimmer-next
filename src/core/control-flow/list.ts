@@ -483,7 +483,7 @@ export class BasicListComponent<T extends { id: number }> {
   // Track per-item markers for stable relocation boundaries
   itemMarkers: Map<string, Comment> = new Map();
   markerSet: Set<Comment> = new Set();
-  // Per-update cache of the install-once-stable `__gxtRegisterListMarker` host
+  // Per-update cache of the install-once-stable `registerListMarker` host
   // hook (resolved once at the top of updateItems instead of per new marker).
   // undefined when no hook is installed (standalone default → no-op).
   private _registerMarkerHook: ((m: Comment) => void) | undefined = undefined;
@@ -732,9 +732,7 @@ export class BasicListComponent<T extends { id: number }> {
         // reference is the only thing that names its item.
         rowRebind!(itemRefs, key, item);
       } else {
-        const rebind =
-          HOST_HOOKS.rebindEachItem ??
-          (globalThis as any).__gxtRebindEachItem;
+        const rebind = HOST_HOOKS.rebindEachItem;
         if (typeof rebind === 'function') {
           rebind(boundItem, item);
         }
@@ -912,13 +910,7 @@ export class BasicListComponent<T extends { id: number }> {
       // gxt-backend artifact stripper) skip our list-marker comments when
       // pruning empty comments from rendered output. See registration sites
       // in the constructor and updateItems.
-      const _unreg =
-        HOST_HOOKS.unregisterListMarker ??
-        (
-          globalThis as {
-            __gxtUnregisterListMarker?: (m: Comment) => void;
-          }
-        ).__gxtUnregisterListMarker;
+      const _unreg = HOST_HOOKS.unregisterListMarker;
       if (_unreg) {
         for (const marker of this.markerSet) {
           _unreg(marker);
@@ -963,10 +955,7 @@ export class BasicListComponent<T extends { id: number }> {
     // passes (e.g. ember.js's removeGxtArtifacts). The hook is a no-op when
     // no consumer has installed it.
     {
-      const _reg =
-        HOST_HOOKS.registerListMarker ??
-        (globalThis as { __gxtRegisterListMarker?: (m: Comment) => void })
-          .__gxtRegisterListMarker;
+      const _reg = HOST_HOOKS.registerListMarker;
       if (_reg) {
         _reg(this.topMarker);
         _reg(this.bottomMarker);
@@ -1071,12 +1060,6 @@ export class BasicListComponent<T extends { id: number }> {
   /** Remove a row's marker (no longer, or never, the marker of a key). */
   protected removeMarkerNode(marker: Comment) {
     this.markerSet.delete(marker);
-    // Unregister from the consumer-provided registry (if any) so the WeakSet
-    // entry can be released and the marker can be GC'd promptly.
-    const _unreg = (
-      globalThis as { __gxtUnregisterListMarker?: (m: Comment) => void }
-    ).__gxtUnregisterListMarker;
-    if (_unreg) _unreg(marker);
     if (marker.isConnected) {
       this.api.destroy(marker);
     }
@@ -1477,11 +1460,7 @@ export class BasicListComponent<T extends { id: number }> {
       // Reuse the hook hoisted by updateItems (this method is only called from
       // updateItems, after `_registerMarkerHook` is set). Fall back to a direct
       // read if invoked out of band.
-      const _reg =
-        this._registerMarkerHook ??
-        HOST_HOOKS.registerListMarker ??
-        (globalThis as { __gxtRegisterListMarker?: (m: Comment) => void })
-          .__gxtRegisterListMarker;
+      const _reg = this._registerMarkerHook ?? HOST_HOOKS.registerListMarker;
       if (_reg) _reg(marker);
     }
     let idx: number | MergedCell = index;
@@ -1591,15 +1570,11 @@ export class BasicListComponent<T extends { id: number }> {
       _moveSet: moveSet,
       _freshMoveKeys: freshMoveKeys,
     } = this;
-    // Hoist the per-marker consumer-registry lookup. `__gxtRegisterListMarker`
-    // is install-once-stable (manager.ts installs it idempotently at boot), so
-    // reading it once per updateItems (instead of once per new marker) removes a
-    // global-property lookup per row on the create/append path. Stashed on the
-    // instance so `_buildAndInsertRow` (the append fast-path) reuses it too.
-    this._registerMarkerHook =
-      HOST_HOOKS.registerListMarker ??
-      (globalThis as { __gxtRegisterListMarker?: (m: Comment) => void })
-        .__gxtRegisterListMarker;
+    // Hoist the per-marker consumer-registry lookup: the hook is installed
+    // once, so reading it once per updateItems (instead of once per new
+    // marker) removes a lookup per row on the create/append path. Stashed on
+    // the instance so `_buildAndInsertRow` (the append fast-path) reuses it.
+    this._registerMarkerHook = HOST_HOOKS.registerListMarker;
     const _registerMarker = this._registerMarkerHook;
     existKeys.length = 0;
     existNewIdx.length = 0;

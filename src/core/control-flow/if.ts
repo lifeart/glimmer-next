@@ -615,8 +615,7 @@ export class IfCondition {
       this.condition = formula(() => {
         const v = maybeCondition();
         // Allow external truthiness override (e.g., Ember's special rules)
-        const externalToBool =
-          HOST_HOOKS.toBool ?? (globalThis as any).__gxtToBool;
+        const externalToBool = HOST_HOOKS.toBool;
         if (externalToBool) {
           return externalToBool(v);
         }
