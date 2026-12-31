@@ -55,6 +55,7 @@ import {
   Destructors,
   registerDestructor,
   registerDestructorBatch,
+  destroySync,
 } from './glimmer/destroyable';
 import { HTMLBrowserDOMApi } from '@/core/dom-api';
 import { $_argThunk, isArgThunk, argSource } from '@/core/helpers/-private';
@@ -3070,6 +3071,21 @@ export function $_dc(
   // the slot the component renders the block in, and goes with the
   // component.) An invocation whose value never changes renders in `ctx`.
   let scope: ComponentLike | null = null;
+  // The parent renders the reference this returns (`refResult`), so what the
+  // first definition renders binds to the reference: the destructors of its
+  // root-level bindings are registered on it, not on the component. They are
+  // run when the definition is replaced, and with the invocation. Left
+  // registered, a binding of the outgoing component stays subscribed: a later
+  // change of its value writes to removed nodes, and a content unit it still
+  // holds (EMBER_NATIVE) is torn down by a tree id that the incoming render
+  // has been given since, which removes what that render shows.
+  let firstBound = true;
+  const releaseFirst = () => {
+    if (firstBound) {
+      firstBound = false;
+      destroySync(refResult);
+    }
+  };
   const render = (value: any) => {
     if (_cmp.isConst) {
       return component(value, args, ctx);
@@ -3127,6 +3143,7 @@ export function $_dc(
       const parent = api.parent(target!)!;
       api.insert(parent, newTarget, target);
       const outgoing = scope;
+      releaseFirst();
       unregisterFromParent(result);
       destroyElementSync(result, false, api);
       // The outgoing placeholder was popped off the destroyed result, so its
@@ -3157,6 +3174,7 @@ export function $_dc(
     registerDestructor(ctx, destructor);
     registerDestructor(ctx, () => {
       _cmp.destroy();
+      releaseFirst();
     });
   } else {
     _cmp.destroy();
