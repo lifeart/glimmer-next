@@ -95,7 +95,7 @@ import {
   takeInitialContent,
   type ContentKind,
 } from './native-content';
-import { SVGProvider, HTMLProvider, MathMLProvider } from './provider';
+import { SVGProvider, HTMLProvider, MathMLProvider, domApiFor } from './provider';
 import { NS_HTML } from './namespaces';
 import { IfCondition, type IfFunction } from './control-flow/if';
 
@@ -1631,6 +1631,15 @@ export function $_inElement(
           [IN_ELEMENT_DESTINATION]: appendRef,
         };
         addToTree(host, scope);
+        // The block's elements are children of the destination and take its
+        // namespace, as Glimmer's take the one of the element they are
+        // appended to: SVG in an `<svg>`, MathML in a `<math>`, HTML in an
+        // HTML element, wherever the in-element is written. The scope
+        // provides that dom api when the in-element is written under another.
+        const destinationApi = domApiFor(appendRef, appendRef.ownerDocument, api);
+        if (destinationApi !== api) {
+          provideContext(scope, RENDERING_CONTEXT, destinationApi);
+        }
         // The scope is the active render scope while the block renders, as a
         // slot is for its block (`createSlot`): the control flow at the top of
         // the block (`{{#if}}` / `{{#each}}`) takes it as its tree parent. It
@@ -3929,20 +3938,6 @@ export function targetFor(
   }
 }
 
-// The default dom api of a document. The roots of one document share it, so a
-// page with several roots keeps the fast path of `initDOM`, which needs every
-// live render context to have the same api (context.ts).
-const DEFAULT_DOM_API = new WeakMap<Document, HTMLBrowserDOMApi>();
-
-function defaultDomApi(document: Document): HTMLBrowserDOMApi {
-  let api = DEFAULT_DOM_API.get(document);
-  if (api === undefined) {
-    api = new HTMLBrowserDOMApi(document);
-    DEFAULT_DOM_API.set(document, api);
-  }
-  return api;
-}
-
 /**
  * Render a component to a target element.
  * This is the main entry point for rendering an application.
@@ -3973,10 +3968,16 @@ export function renderComponent(
   }
   const targetElement = targetFor(target);
 
-  // A root that was given no dom api of its own gets the default one. (Its
-  // own: `initDOM` would answer with the api of the other live roots.)
+  // A root that was given no dom api of its own gets the default one, which
+  // creates elements in the namespace of the target: SVG in an `<svg>`, MathML
+  // in a `<math>`, else HTML. (Its own: `initDOM` would answer with the api of
+  // the other live roots.)
   if (!appRoot[RENDERING_CONTEXT_PROPERTY]) {
-    provideContext(appRoot, RENDERING_CONTEXT, defaultDomApi((appRoot as Root).document));
+    provideContext(
+      appRoot,
+      RENDERING_CONTEXT,
+      domApiFor(targetElement, (appRoot as Root).document),
+    );
   }
 
   const instance = component(comp, componentArgs, appRoot) as ComponentReturnType;

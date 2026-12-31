@@ -497,10 +497,14 @@ function placeElement(
     namespace === 'html'
       ? undefined
       : { namespace, name: tag.toLowerCase(), htmlEncoding: hasHtmlEncoding(node) };
-  // `<foreignObject>` outside an `<svg>` of this template is the child of an
-  // `<svg>` of another one.
+  // `<foreignObject>` or `<desc>` outside an `<svg>` of this template is the
+  // child of an SVG element outside it (of another template, or the element
+  // the template renders into). (`<title>` is an HTML element too, whose
+  // content is text.)
   const htmlChildren =
-    foreignParent !== undefined ? !staysForeign(foreignParent, '') : tag === 'foreignObject';
+    foreignParent !== undefined
+      ? !staysForeign(foreignParent, '')
+      : tag === 'foreignObject' || tag === 'desc';
 
   return {
     tag,

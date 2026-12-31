@@ -10,7 +10,7 @@ import type { SerializedValue, HBSControlExpression, HBSChild, HBSNode, Attribut
 import { literal, getter, helper, isSerializedValue, isHBSNode } from '../types';
 import { INTERNAL_HELPERS } from '../serializers/symbols';
 import { getNodeRange, serializeValueToString, getBlockParamRanges, getPathExpressionString } from './utils';
-import { addWarning, isArgComponentTag } from '../context';
+import { addWarning, isArgComponentTag, withElementContext } from '../context';
 import { isLooseBlockComponent } from './loose';
 
 /**
@@ -416,8 +416,17 @@ export function visitBlock(
     ctx.scopeTracker.addBinding(param, { kind: 'block-param', name: param });
   }
 
-  // Get children
-  const childElements = getVisitChildren(ctx)(ctx, node.program.body);
+  // Get children. The body of an `{{#in-element}}` under the Ember native
+  // runtime renders in its destination, whose namespace its first elements
+  // take (the block's scope provides that dom api): they are placed as the
+  // first elements of a template are, not as children of the element the
+  // block is written in.
+  const childElements =
+    name === 'in-element' && ctx.flags.EMBER_NATIVE === true
+      ? withElementContext(ctx, { namespace: 'html', parentNamespace: 'html' }, () =>
+          getVisitChildren(ctx)(ctx, node.program.body),
+        )
+      : getVisitChildren(ctx)(ctx, node.program.body);
 
   // Exit the default-block scope.
   ctx.scopeTracker.exitScope();
