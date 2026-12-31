@@ -124,24 +124,40 @@ describe('EMBER_SELF + EMBER_PROPERTY_TAGS at runtime', () => {
     }
   });
 
-  test('{{this}} renders the string of a self that is not the node, and nothing without a self', () => {
-    const self = {
+  test('{{this}} of a self that is not the node renders the self by what it is', () => {
+    const controller = {
       toString() {
         return 'a controller';
       },
     };
-    const first = render(withSelf(compileNative('<p>{{this}}</p>'), self));
-    expect(fixture.container.querySelector('p')!.textContent).toBe('a controller');
+    const paragraph = () => fixture.container.querySelector('p')!;
+    const first = render(withSelf(compileNative('<p>{{this}}</p>'), controller));
+    expect(paragraph().textContent).toBe('a controller');
     destroyElementSync(first.parent, false, fixture.api);
 
-    render(function NoSelf() {
-      return {
-        [COMPONENT_ID_PROPERTY]: cId(),
-        [$SELF]: null,
-        [$template]: compileNative('<p>{{this}}</p>'),
-      };
-    });
-    expect(fixture.container.querySelector('p')!.textContent).toBe('');
+    // A DOM node is rendered as that node, not as its string.
+    const node = fixture.document.createElement('b');
+    node.textContent = 'bold';
+    const second = render(withSelf(compileNative('<p>{{this}}</p>'), node));
+    expect(paragraph().firstElementChild).toBe(node);
+    expect(paragraph().textContent).toBe('bold');
+    destroyElementSync(second.parent, false, fixture.api);
+
+    for (const [self, text] of [
+      ['a string', 'a string'],
+      [42, '42'],
+      [null, ''],
+    ] as const) {
+      const rendered = render(function PrimitiveSelf() {
+        return {
+          [COMPONENT_ID_PROPERTY]: cId(),
+          [$SELF]: self,
+          [$template]: compileNative('<p>{{this}}</p>'),
+        };
+      });
+      expect(paragraph().textContent).toBe(text);
+      destroyElementSync(rendered.parent, false, fixture.api);
+    }
   });
 
   test('without a host getProp hook a tap consumes gxt tagFor: dirtyCell re-renders', async () => {

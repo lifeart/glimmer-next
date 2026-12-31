@@ -66,9 +66,11 @@ describe('G6 EMBER_SELF: `this` heads read the template self', () => {
   // A component is its own render node (`$_self(node)` is the node), and a
   // content getter that returns a render node renders that node: `() => $s`
   // rendered the template inside itself until the stack ran out. Glimmer
-  // renders the self as its string, and nothing for a template without one.
-  test('{{this}} in content position is the text of the self, wherever it is', () => {
-    const text = '() => $s == null ? "" : `${$s}`';
+  // renders such a self as its string. A self that is not the node is the
+  // value itself: the content binding renders trusted HTML, a DOM node, a
+  // string or nothing by what it is.
+  test('{{this}} in content position is the string of a self that is its node, wherever it is', () => {
+    const text = '() => $s === this ? `${$s}` : $s';
     expect(code('{{this}}', SELF)).toContain(text);
     expect(code('<p>{{this}}</p>', SELF)).toContain(text);
     expect(code('{{#if this.on}}{{this}}{{/if}}', SELF)).toContain(text);

@@ -77,14 +77,16 @@ export function build(
   // SerializedValue (expression)
   if (isSerializedValue(child)) {
     if (child.kind === 'path') {
-      // Ember (EMBER_SELF): a bare `{{this}}` renders the self as text, as
-      // Glimmer does: its string, and nothing for a template without a self.
-      // A component is its own render node, and a content getter that returns
-      // a render node renders that node, here the template inside itself.
+      // Ember (EMBER_SELF): a bare `{{this}}`. A component is its own render
+      // node, and a content getter that returns a render node renders that
+      // node, here the template inside itself: such a self is read as its
+      // string, as Glimmer renders an object. Any other self (a controller, a
+      // string, trusted HTML, a DOM node, nothing) is the value, which the
+      // content binding renders by what it is.
       if (ctx.flags.EMBER_SELF && child.expression === 'this') {
         const self = selfRootName(ctx);
         return B.reactiveGetter(
-          B.raw(`${self} == null ? "" : \`\${${self}}\``, child.sourceRange),
+          B.raw(`${self} === this ? \`\${${self}}\` : ${self}`, child.sourceRange),
           child.sourceRange
         );
       }
