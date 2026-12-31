@@ -15,12 +15,16 @@
  */
 import { getNodeCounter, setNodeCounter } from '@/core/dom';
 import { snapshotParentContext, restoreParentContext } from '@/core/tracking';
-import { snapshotRenderingContext, restoreRenderingContext } from '@/core/context';
+import {
+  snapshotRenderingContext,
+  restoreRenderingContext,
+  type RenderingContextSnapshot,
+} from '@/core/context';
 
 export interface RenderRootState {
   nodeCounter: number;
   parentContextStack: number[];
-  renderingContext: { fast: unknown; root: unknown };
+  renderingContext: RenderingContextSnapshot;
 }
 
 /** Fresh, fully-isolated state for one render root (counter at 0, empty stack,

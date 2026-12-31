@@ -81,7 +81,7 @@ import { ADDED_TO_TREE_FLAG } from './types';
 import { isRehydrationScheduled } from './ssr/rehydration-state';
 import { createHotReload } from './hmr';
 import { CONSTANTS } from '../../plugins/symbols';
-import { initDOM, provideContext, RENDERING_CONTEXT, cleanupFastContext } from './context';
+import { initDOM, provideContext, RENDERING_CONTEXT } from './context';
 import {
   CONTENT_COMPONENT,
   CONTENT_HELPER,
@@ -3929,6 +3929,20 @@ export function targetFor(
   }
 }
 
+// The default dom api of a document. The roots of one document share it, so a
+// page with several roots keeps the fast path of `initDOM`, which needs every
+// live render context to have the same api (context.ts).
+const DEFAULT_DOM_API = new WeakMap<Document, HTMLBrowserDOMApi>();
+
+function defaultDomApi(document: Document): HTMLBrowserDOMApi {
+  let api = DEFAULT_DOM_API.get(document);
+  if (api === undefined) {
+    api = new HTMLBrowserDOMApi(document);
+    DEFAULT_DOM_API.set(document, api);
+  }
+  return api;
+}
+
 /**
  * Render a component to a target element.
  * This is the main entry point for rendering an application.
@@ -3957,16 +3971,12 @@ export function renderComponent(
       throw new Error(`Trying to render undefined`);
     }
   }
-  cleanupFastContext();
   const targetElement = targetFor(target);
 
-  if (!initDOM(appRoot)) {
-    // setting default dom api
-    provideContext(
-      appRoot,
-      RENDERING_CONTEXT,
-      new HTMLBrowserDOMApi((appRoot as Root).document),
-    );
+  // A root that was given no dom api of its own gets the default one. (Its
+  // own: `initDOM` would answer with the api of the other live roots.)
+  if (!appRoot[RENDERING_CONTEXT_PROPERTY]) {
+    provideContext(appRoot, RENDERING_CONTEXT, defaultDomApi((appRoot as Root).document));
   }
 
   const instance = component(comp, componentArgs, appRoot) as ComponentReturnType;
