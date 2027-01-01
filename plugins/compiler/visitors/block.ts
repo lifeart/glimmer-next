@@ -416,13 +416,16 @@ export function visitBlock(
     ctx.scopeTracker.addBinding(param, { kind: 'block-param', name: param });
   }
 
-  // Get children. The body of an `{{#in-element}}` under the Ember native
-  // runtime renders in its destination, whose namespace its first elements
-  // take (the block's scope provides that dom api): they are placed as the
-  // first elements of a template are, not as children of the element the
-  // block is written in.
+  // Get children. The body of an Ember `{{#in-element}}` renders in its
+  // destination, whose namespace its first elements take: they are placed as
+  // the first elements of a template are, not as children of the element the
+  // block is written in. Under the Ember native runtime the block's scope
+  // provides the dom api of the destination; a host that renders the block
+  // itself (EMBER_IN_ELEMENT: the Ember compat backend) gives its elements
+  // that namespace.
   const childElements =
-    name === 'in-element' && ctx.flags.EMBER_NATIVE === true
+    name === 'in-element' &&
+    (ctx.flags.EMBER_NATIVE === true || ctx.flags.EMBER_IN_ELEMENT === true)
       ? withElementContext(ctx, { namespace: 'html', parentNamespace: 'html' }, () =>
           getVisitChildren(ctx)(ctx, node.program.body),
         )

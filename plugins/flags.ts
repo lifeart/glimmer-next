@@ -35,6 +35,11 @@ export type Flags = {
   //   `insertBefore=<non-null>`                  → dev assert (Ember allows null only)
   // Off (default): emits the historic 3-arg call (append-into-target). This
   // retires the host-side out-of-band insertBefore signalling channel.
+  // With it the block's body is also placed as the first elements of a
+  // template are: Ember's block renders in its destination, whose namespace
+  // its elements take, wherever the block is written (a host that renders the
+  // block itself gives them that namespace, as gxt's `$_inElement` does under
+  // the Ember native runtime).
   EMBER_IN_ELEMENT: boolean;
   // Trusted-HTML (triple-mustache) support. When true, a CONTENT-position
   // trusting mustache (`{{{expr}}}`) emits `$_html(() => expr, this)` — the

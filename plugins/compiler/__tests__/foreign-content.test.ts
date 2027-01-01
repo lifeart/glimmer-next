@@ -206,6 +206,34 @@ describe('foreign content: tags that end it', () => {
     expect(standalone.errors[0]!.code).toBe('E017');
   });
 
+  test('the body of an {{#in-element}} a host renders in its destination is placed the same way', () => {
+    // EMBER_IN_ELEMENT without the native runtime: the Ember compat backend,
+    // whose own `$_inElement` creates the block's elements in the namespace
+    // of the destination.
+    const compat = { flags: { WITH_EMBER_INTEGRATION: true, EMBER_IN_ELEMENT: true } as never };
+    const template = '<svg>{{#in-element this.dest}}<div></div><svg><rect /></svg>{{/in-element}}</svg>';
+    const result = compile(template, compat);
+    expect(result.errors).toEqual([]);
+    // The outer `<svg>` and the one in the block: the block's `<div>` is in
+    // no provider of its own.
+    expect(result.code.split(`${SYMBOLS.SVG_NAMESPACE},`).length - 1).toBe(2);
+    expect(result.code.split(`${SYMBOLS.HTML_NAMESPACE},`).length - 1).toBe(0);
+    // A `<foreignObject>` at the top of the block is a child of an SVG
+    // destination: its content is HTML, as at the top of a template.
+    const integration = compile(
+      '<svg>{{#in-element this.dest}}<foreignObject><p></p></foreignObject>{{/in-element}}</svg>',
+      compat,
+    );
+    expect(integration.errors).toEqual([]);
+    expect(integration.code.split(`${SYMBOLS.HTML_NAMESPACE},`).length - 1).toBe(1);
+    // Without the flag the block keeps the element it is written in.
+    const integrationOnly = compile(template, {
+      flags: { WITH_EMBER_INTEGRATION: true } as never,
+    });
+    expect(integrationOnly.errors).toHaveLength(1);
+    expect(integrationOnly.errors[0]!.code).toBe('E017');
+  });
+
   test('they are allowed where the HTML rules apply', () => {
     for (const template of [
       '<svg><foreignObject><div><p></p></div></foreignObject></svg>',
