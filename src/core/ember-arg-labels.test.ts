@@ -59,15 +59,21 @@ describe('EMBER_ARG_LABELS: compat emission', () => {
     );
   });
 
-  test('a helper binding: this-paths and an argument', () => {
+  test('a helper binding: this-paths and an argument, after its call site', () => {
     expect(code('{{fn this.myFunc this.arg1 @a}}', flags, ['fn'])).toContain(
-      `$_maybeHelper(fn, [$_argThunk(() => this.myFunc), $_argThunk(() => this.arg1), $_argThunk(() => $a.a)], {}, undefined, undefined, { positional: ["this.myFunc", "this.arg1", "@a"] })`,
+      `$_maybeHelper(fn, [$_argThunk(() => this.myFunc), $_argThunk(() => this.arg1), $_argThunk(() => $a.a)], {}, this, 0, { positional: ["this.myFunc", "this.arg1", "@a"] })`,
+    );
+  });
+
+  test('a helper by name: after its context, and no call site', () => {
+    expect(code('{{my-helper this.x}}', flags)).toMatch(
+      /\$_maybeHelper\("my-helper", \[[^\]]*this\.x[^\]]*\], \{\}, this, undefined, \{ positional: \["this\.x"\] \}\)/,
     );
   });
 
   test('a block param path, and a literal', () => {
     expect(code('{{#let this.x as |y|}}{{fn y.z "lit"}}{{/let}}', flags, ['fn'])).toContain(
-      `{}, undefined, undefined, { positional: ["y.z", null] })`,
+      `{}, this, 0, { positional: ["y.z", null] })`,
     );
   });
 
@@ -84,12 +90,14 @@ describe('EMBER_ARG_LABELS: compat emission', () => {
   });
 
   test('literal arguments only: no labels (guard)', () => {
-    expect(code('{{concat "a" "b"}}', flags, ['concat'])).toContain('$_maybeHelper(concat, ["a", "b"], {})');
+    expect(code('{{concat "a" "b"}}', flags, ['concat'])).toContain(
+      '$_maybeHelper(concat, ["a", "b"], {}, this, 0)',
+    );
   });
 
   test('flag off: no labels (guard)', () => {
     expect(code('{{fn this.myFunc @a}}', COMPAT, ['fn'])).toContain(
-      '$_maybeHelper(fn, [$_argThunk(() => this.myFunc), $_argThunk(() => $a.a)], {})]',
+      '$_maybeHelper(fn, [$_argThunk(() => this.myFunc), $_argThunk(() => $a.a)], {}, this, 0)]',
     );
     expect(code(`<button {{on-ext 'click' this.foo}}>x</button>`, COMPAT)).toContain(
       '$_maybeModifier("on-ext", $n, ["click", this.foo], {})]',
@@ -122,7 +130,7 @@ describe('EMBER_ARG_LABELS: the callee of a call read from a path', () => {
 
   test('compat: a helper read from `this`, with no argument', () => {
     expect(code('{{#if (this.foo)}}x{{/if}}', flags)).toContain(
-      `[], {}, undefined, undefined, { callee: "this.foo" })`,
+      `[], {}, this, 0, { callee: "this.foo" })`,
     );
   });
 

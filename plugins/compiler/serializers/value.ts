@@ -1142,7 +1142,15 @@ function buildSpecialHelper(
   // follows the literal-or-thunk convention; the runtime builds a curried
   // value whose arguments stay lazy until the curried value is invoked.
   if (ctx.flags.EMBER_NATIVE) {
-    return buildNativeCurryCall(ctx, callee, positional, named, ctxName, sourceRange);
+    return buildNativeCurryCall(
+      ctx,
+      callee,
+      positional,
+      named,
+      ctxName,
+      sourceRange,
+      name === SYMBOLS.COMPONENT_HELPER
+    );
   }
 
   // Ember dialect: the getters among the arguments are branded
@@ -1155,11 +1163,30 @@ function buildSpecialHelper(
   // Transform: $_componentHelper([params], {key: expr}) → $_componentHelper([params], {key: () => (expr)})
   if (ctx.flags.IS_GLIMMER_COMPAT_MODE && name === SYMBOLS.COMPONENT_HELPER) {
     const namedObj = buildComponentHelperNamedArgs(ctx, named, ctxName);
-    return B.call(callee, [B.array(posArgs), namedObj], sourceRange);
+    return B.call(callee, withCurrySite(ctx, [B.array(posArgs), namedObj], ctxName), sourceRange);
   }
 
   const namedObj = buildNamedArgsObject(ctx, named, ctxName);
   return B.call(callee, [B.array(posArgs), namedObj], sourceRange);
+}
+
+/**
+ * The arguments of a `(component …)` call with its call site. Under the Ember
+ * dialect (WITH_EMBER_INTEGRATION) the render context and a per-template site
+ * index follow the two arguments: together they name the expression, so the
+ * host can keep its curried value while the definition stays the same, as
+ * Glimmer's curry reference does (the native runtime does it in `$_curry`).
+ * A standalone build's call is unchanged.
+ */
+function withCurrySite(
+  ctx: CompilerContext,
+  args: JSExpression[],
+  ctxName: string
+): JSExpression[] {
+  if (ctx.flags.WITH_EMBER_INTEGRATION === true) {
+    args.push(B.id(ctxName), B.num(ctx.helperSiteCounter++));
+  }
+  return args;
 }
 
 /**
@@ -1174,7 +1201,8 @@ function buildNativeCurryCall(
   positional: readonly SerializedValue[],
   named: ReadonlyMap<string, SerializedValue>,
   ctxName: string,
-  sourceRange?: SourceRange
+  sourceRange?: SourceRange,
+  withSite = false
 ): JSExpression {
   const posArgs = positional.map(arg => buildNativeArg(ctx, arg, ctxName));
   const props = [];
@@ -1185,7 +1213,12 @@ function buildNativeCurryCall(
   // The render context (3rd argument): the curried value keeps it so a
   // curried HELPER rendered without arguments (`{{helper "name"}}`, `{{h}}`)
   // reaches the host helper manager with its owner (a by-name definition).
-  return B.call(callee, [B.array(posArgs), namedObj, B.id(ctxName)], sourceRange);
+  const args: JSExpression[] = [B.array(posArgs), namedObj, B.id(ctxName)];
+  // `(component …)` passes its call-site index too: with the render context
+  // it names the expression, whose curried value the runtime keeps while the
+  // definition stays the same (`$_curry`).
+  if (withSite) args.push(B.num(ctx.helperSiteCounter++));
+  return B.call(callee, args, sourceRange);
 }
 
 /**
@@ -1459,17 +1492,25 @@ function buildMaybeHelper(
     return B.call(SYMBOLS.MAYBE_HELPER, nativeArgs, sourceRange);
   }
 
+  // Ember compat: the call of a known binding passes its call site, as the
+  // native shape does: the enclosing render context and the per-template site
+  // index. The two name one call-site instance, so the host can keep a helper
+  // instance per call site and block instance, and destroy it with the block,
+  // as Glimmer does. (A binding's value says nothing about where it is
+  // called.) The call of a name is unchanged: it passes its context, in which
+  // the host resolves the name. Standalone gxt's call is unchanged too.
+  const emberSite = resolvedRef !== undefined && ctx.flags.WITH_EMBER_INTEGRATION === true;
+
   if (labels !== null) {
     // One shape for known and unknown helpers: `(ref, [args], {named}, ctx,
-    // undefined, labels)`. A known binding passes no context, as without
-    // labels; the host reads the hash from the 3rd argument when there are 4
-    // or more.
+    // site, labels)`, the site `undefined` for a name. The host reads the hash
+    // from the 3rd argument when there are 4 or more.
     return B.call(SYMBOLS.MAYBE_HELPER, [
       helperRef,
       B.array(posArgs),
       namedProps.length > 0 ? B.object(namedProps) : B.emptyObject(),
-      resolvedRef ? B.undef() : B.id(ctxName),
-      B.undef(),
+      B.id(ctxName),
+      emberSite ? B.num(ctx.helperSiteCounter++) : B.undef(),
       labels,
     ], sourceRange);
   }
@@ -1477,11 +1518,9 @@ function buildMaybeHelper(
   if (resolvedRef) {
     // Known binding - pass hash with named args
     const namedObj = namedProps.length > 0 ? B.object(namedProps) : B.emptyObject();
-    return B.call(SYMBOLS.MAYBE_HELPER, [
-      helperRef,
-      B.array(posArgs),
-      namedObj,
-    ], sourceRange);
+    const knownArgs: JSExpression[] = [helperRef, B.array(posArgs), namedObj];
+    if (emberSite) knownArgs.push(B.id(ctxName), B.num(ctx.helperSiteCounter++));
+    return B.call(SYMBOLS.MAYBE_HELPER, knownArgs, sourceRange);
   }
 
   // Unknown binding - always pass context for scope resolution
@@ -1803,12 +1842,26 @@ function buildBuiltInHelper(
     symbol === SYMBOLS.HELPER_HELPER ||
     symbol === SYMBOLS.MODIFIER_HELPER
   ) {
+    const isComponent = symbol === SYMBOLS.COMPONENT_HELPER;
     if (ctx.flags.EMBER_NATIVE) {
-      return buildNativeCurryCall(ctx, helperId, positional, named, ctxName, sourceRange);
+      return buildNativeCurryCall(
+        ctx,
+        helperId,
+        positional,
+        named,
+        ctxName,
+        sourceRange,
+        isComponent
+      );
     }
     const posArgs = positional.map(arg => brandArgGetter(ctx, buildValue(ctx, arg, ctxName)));
     const namedObj = buildNamedArgsObject(ctx, named, ctxName);
-    return B.call(helperId, [B.array(posArgs), namedObj], sourceRange);
+    const callArgs: JSExpression[] = [B.array(posArgs), namedObj];
+    return B.call(
+      helperId,
+      isComponent ? withCurrySite(ctx, callArgs, ctxName) : callArgs,
+      sourceRange
+    );
   }
 
   return B.call(helperId, args, sourceRange);

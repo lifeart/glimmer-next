@@ -153,6 +153,14 @@ export const $PROPS_SYMBOL = Symbol.for('gxt-props');
 // just the wrapper's own children. Symbol.for so the contract crosses the
 // package boundary (mirrors $SLOTS_SYMBOL / $PROPS_SYMBOL).
 export const $BLOCK_WRAPPER_SYMBOL = Symbol.for('gxt-block-wrapper');
+
+/**
+ * Set, under the Ember compat build, on the content units of the
+ * dynamic-content binding (`createContentUnit`): the render node a content
+ * value that is not text renders in. `Symbol.for`, so a host reads it without
+ * an import.
+ */
+export const $CONTENT_UNIT_SYMBOL = Symbol.for('gxt-content-unit');
 export const $_SVGProvider = SVGProvider;
 export const $_HTMLProvider = HTMLProvider;
 export const $_MathMLProvider = MathMLProvider;
@@ -220,11 +228,16 @@ function readArgument(value: unknown, isGetter: boolean): unknown {
  * Component helper - curries a component with pre-bound args.
  * Handles both class/function components and string component names.
  */
-export function $_componentHelper(params: any[], hash: Record<string, unknown>, ctx?: unknown) {
+export function $_componentHelper(
+  params: any[],
+  hash: Record<string, unknown>,
+  ctx?: unknown,
+  site?: number,
+) {
   if (EMBER_NATIVE) {
     // Ember native layer (G9): a curried component value, resolved by the host
-    // component manager when `$_c` / `$_dc` render it.
-    return $_curry(CURRIED_COMPONENT, params, hash, ctx) as never;
+    // component manager when `$_c` / `$_dc` render it; kept per call site.
+    return $_curry(CURRIED_COMPONENT, params, hash, ctx, site) as never;
   }
   const componentFn = $_unwrapHelperArg(params[0]);
 
@@ -3854,6 +3867,13 @@ function createContentUnit(
     [RENDERED_NODES_PROPERTY]: [],
     [RENDERING_CONTEXT_PROPERTY]: null,
   } as unknown as ComponentLike;
+  if (WITH_EMBER_INTEGRATION && !EMBER_NATIVE) {
+    // The Ember compat host renders a component that is a content value
+    // through its own component manager, which gets the unit as the
+    // invocation's context: the mark tells it a content unit from any other
+    // render node (a slot context has the same shape).
+    (created as unknown as Record<symbol, boolean>)[$CONTENT_UNIT_SYMBOL] = true;
+  }
   addToTree(treeParent, created);
   swapContentInOwner(owner, textNode, created);
   return created;

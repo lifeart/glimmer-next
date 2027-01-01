@@ -114,7 +114,30 @@ describe('EMBER_NATIVE: modifier call sites', () => {
 describe('EMBER_NATIVE: curry sites (G9) and dynamic components', () => {
   test('(component …): definition and args are literal-or-thunk', () => {
     const c = code('{{#let (component Cmp a=this.x b=1) as |C|}}<C />{{/let}}', NATIVE, ['Cmp']);
-    expect(c).toContain('$_componentHelper([() => Cmp], { a: () => this.x, b: 1 }, this)');
+    expect(c).toContain('$_componentHelper([() => Cmp], { a: () => this.x, b: 1 }, this, 0)');
+  });
+
+  test('(component …) passes its call site; (helper …) and (modifier …) do not', () => {
+    const c = code(
+      '{{yield (component A) (component B a=1) (helper fmt) (modifier tagIt)}}',
+      NATIVE,
+      ['A', 'B', 'fmt', 'tagIt']
+    );
+    expect(c).toContain('$_componentHelper([() => A], {}, this, 0)');
+    expect(c).toContain('$_componentHelper([() => B], { a: 1 }, this, 1)');
+    expect(c).toContain('$_helperHelper([() => fmt], {}, this)');
+    expect(c).toContain('$_modifierHelper([() => tagIt], {}, this)');
+  });
+
+  test('the site is named with the render context of the block the expression is in', () => {
+    const c = code(
+      '{{#each this.rows as |row|}}<Row @c={{component Cmp a=row}} />{{/each}}',
+      NATIVE,
+      ['Cmp', 'Row']
+    );
+    const site = c.match(/\$_componentHelper\(\[\(\) => Cmp\], \{ a: [^}]+ \}, (\w+), \d+\)/);
+    expect(site, c).not.toBeNull();
+    expect(site![1]).toMatch(/^ctx\d+$/);
   });
 
   test('(helper …) / (modifier …) curry with thunked positional args', () => {
@@ -134,7 +157,7 @@ describe('EMBER_NATIVE: curry sites (G9) and dynamic components', () => {
 
   test('a curried component inside a yielded (hash) keeps thunked args', () => {
     const c = code('{{yield (hash title=(component Cmp a=2))}}', NATIVE, ['Cmp']);
-    expect(c).toContain('$_componentHelper([() => Cmp], { a: 2 }, this)');
+    expect(c).toMatch(/\$_componentHelper\(\[\(\) => Cmp\], \{ a: 2 \}, this, \d+\)/);
   });
 
   test('<@comp /> and {{component @comp}} are dynamic components', () => {
@@ -180,8 +203,9 @@ describe('EMBER_NATIVE off: historic output', () => {
       const off = code(tpl, COMPAT, bindings);
       const explicitOff = code(tpl, { ...COMPAT, EMBER_NATIVE: false }, bindings);
       expect(explicitOff).toBe(off);
-      // the native-only 5-argument helper shape never leaks into flag-off output
-      expect(off).not.toMatch(/\$_maybeHelper\([^\n]*, (this|ctx\d+), \d+\)/);
+      // the native literal-or-thunk argument convention never leaks into
+      // flag-off output (a binding's call has its site in both, see below)
+      expect(off).not.toMatch(/\$_maybeHelper\(\w+, \[\(\) => /);
     });
   }
 
@@ -190,11 +214,116 @@ describe('EMBER_NATIVE off: historic output', () => {
       '$_maybeModifier(tagIt, $n, [this.a], {})'
     );
     expect(code('{{fmt (concat "a" this.b)}}', COMPAT, ['fmt', 'concat'])).toContain(
-      '$_maybeHelper(fmt, [$_maybeHelper(concat, ["a", $_argThunk(() => this.b)], {})], {})'
+      '$_maybeHelper(fmt, [$_maybeHelper(concat, ["a", $_argThunk(() => this.b)], {}, this, 0)], {}, this, 1)'
     );
     // `<@comp />` is a dynamic component in Ember compat too (dynamic-at-tag.test.ts);
     // standalone gxt keeps the historic element form.
     expect(code('<@comp />', COMPAT)).toContain('$_dc(() => $a.comp');
     expect(code('<@comp />', { IS_GLIMMER_COMPAT_MODE: true })).toContain("$_tag('@comp'");
+  });
+});
+
+describe('Ember compat: (component …) call sites', () => {
+  // `$_componentHelper([…], {…}, <render context>, <site index>)`
+  const SITE = /\$_componentHelper\(\[[^\]]*\], \{[^}]*\}, (\w+), (\d+)\)/g;
+
+  function sites(tpl: string, bindings: string[] = []) {
+    return [...code(tpl, COMPAT, bindings).matchAll(SITE)].map((m) => [m[1], Number(m[2])]);
+  }
+
+  test('the render context and a site index follow the arguments', () => {
+    const c = code('{{#let (component "x-a" a=this.x) as |C|}}<C />{{/let}}', COMPAT);
+    expect(c).toMatch(/\$_componentHelper\(\["x-a"\], \{ a: [^}]*this\.x[^}]* \}, this, 0\)/);
+  });
+
+  test('each expression of a template has its own index', () => {
+    expect(
+      sites('<Row @a={{component "x-a"}} @b={{if this.c (component "x-b")}} />', ['Row'])
+    ).toEqual([
+      ['this', 0],
+      ['this', 1],
+    ]);
+  });
+
+  test('a yielded (component …) has its site too, also inside a (hash)', () => {
+    expect(sites('{{yield (component "x-a") this.y}}')).toEqual([['this', 0]]);
+    expect(code('{{yield (component "x-a") this.y}}', COMPAT)).toContain('this.y');
+    expect(sites('{{yield (hash c=(component "x-a"))}}')).toEqual([['this', 0]]);
+  });
+
+  test('in a block the render context is the block\'s', () => {
+    const [[context]] = sites(
+      '{{#each this.rows as |row|}}<Row @c={{component "x-a" a=row}} />{{/each}}',
+      ['Row']
+    );
+    expect(context).toMatch(/^ctx\d+$/);
+  });
+
+  test('(helper …) and (modifier …) are called as before', () => {
+    const c = code('{{yield (helper "x") (modifier "y")}}', COMPAT);
+    expect(c).toContain('$_helperHelper(["x"], {})');
+    expect(c).toContain('$_modifierHelper(["y"], {})');
+  });
+
+  test('control: a standalone build passes no site', () => {
+    const standalone = { IS_GLIMMER_COMPAT_MODE: true };
+    expect(code('{{yield (component "x-a" a=this.x)}}', standalone)).toContain(
+      '$_componentHelper(["x-a"], { a: () => this.x })'
+    );
+    expect(
+      code('{{#let (component "x-a" a=this.x) as |C|}}<C />{{/let}}', standalone)
+    ).toContain('$_componentHelper(["x-a"], { a: () => this.x })');
+  });
+});
+
+describe('Ember compat: helper call sites of a known binding', () => {
+  // `$_maybeHelper(<binding>, […], {…}, <render context>, <site index>)`
+  const SITE = /\$_maybeHelper\((\w+), \[[^\]]*\], \{[^}]*\}, (\w+), (\d+)\)/g;
+
+  function sites(tpl: string, bindings: string[]) {
+    return [...code(tpl, COMPAT, bindings).matchAll(SITE)].map((m) => [m[1], m[2], Number(m[3])]);
+  }
+
+  test('the render context and a site index follow the named arguments', () => {
+    const c = code('{{count "a" n=1}}', COMPAT, ['count']);
+    expect(c).toContain('$_maybeHelper(count, ["a"], { n: 1 }, this, 0)');
+  });
+
+  test('each call of a template has its own index, two calls of one binding too', () => {
+    expect(sites('<p>{{count "a"}}</p><p>{{count "a"}}</p><p>{{other 1}}</p>', ['count', 'other'])).toEqual([
+      ['count', 'this', 0],
+      ['count', 'this', 1],
+      ['other', 'this', 2],
+    ]);
+  });
+
+  test('a call in a sub-expression and in an attribute has its site', () => {
+    const c = code('<p title={{count "a"}}>{{other (count "b")}}</p>', COMPAT, ['count', 'other']);
+    const indexes = [...c.matchAll(/\{\}, this, (\d+)\)/g)].map((m) => Number(m[1]));
+    expect(indexes).toHaveLength(3);
+    expect(new Set(indexes).size).toBe(3);
+  });
+
+  test('the site is named with the render context of the block the call is in', () => {
+    const found = sites('{{#each this.rows as |row|}}<p>{{count row}}</p>{{/each}}', ['count']);
+    expect(found.length).toBeGreaterThan(0);
+    for (const [, context] of found) expect(context).toMatch(/^ctx\d+$/);
+  });
+
+  test('the index is one of the template, shared with its (component …) sites', () => {
+    const c = code('<p>{{count "a"}}</p>{{yield (component "x-a")}}<p>{{count "b"}}</p>', COMPAT, ['count']);
+    const indexes = [...c.matchAll(/, this, (\d+)\)/g)].map((m) => Number(m[1]));
+    expect(indexes).toHaveLength(3);
+    expect(new Set(indexes).size).toBe(3);
+  });
+
+  test('a call by name is unchanged: its context, no site', () => {
+    expect(code('{{my-helper "a"}}', COMPAT)).toContain('$_maybeHelper("my-helper", ["a"], this)');
+    expect(code('{{my-helper "a" n=1}}', COMPAT)).toContain('$_maybeHelper("my-helper", ["a"], { n: 1 }, this)');
+  });
+
+  test('without the Ember integration the call of a binding is unchanged', () => {
+    const standalone = { IS_GLIMMER_COMPAT_MODE: true, WITH_HELPER_MANAGER: true };
+    expect(code('{{count "a" n=1}}', standalone, ['count'])).toContain('$_maybeHelper(count, ["a"], { n: 1 })');
   });
 });
