@@ -1566,21 +1566,28 @@ export function $_inElement(
   // The block follows its destination, as Glimmer's in-element follows its
   // destination reference: when the destination changes, the block is taken
   // out of the old one and rendered again in the new one. It does so when the
-  // destination is read through a list row's item reference
+  // destination is an expression (`{{#in-element this.target}}`, a cell), and
+  // when it is read through a list row's item reference
   // (`{{#in-element item.target}}` in a positional or each-in row that is kept
-  // for another item) and, under the Ember native runtime, whenever it is an
-  // expression (`{{#in-element this.target}}`). Otherwise it is read once.
+  // for another item). A destination that reads nothing that can change is
+  // read once.
+  // Not for an expression under an Ember host outside the native runtime: the
+  // block would render again outside of the host's render pass, which the
+  // host's own in-element handles.
   function renderInElementBody() {
       const reads = itemReads;
       const appendRef = readDestination();
       const remove = renderInto(appendRef);
       registerDestructor(host, () => remove(false));
-      if (itemReads !== reads || (deferToMount && isFn(elementRef))) {
+      if (
+        itemReads !== reads ||
+        ((deferToMount || !WITH_EMBER_INTEGRATION) && (isFn(elementRef) || isTagLike(elementRef)))
+      ) {
         followDestination(host, readDestination, appendRef, remove, renderInto);
       }
   }
 
-  // Render the block into `appendRef`; returns what removes it again — and
+  // Render the block into `appendRef`; returns what takes it out again — and
   // destroys what it rendered, when the block moves to another destination
   // (else the render context's teardown destroys it).
   function renderInto(appendRef: HTMLElement): (destroyContent: boolean) => void {
@@ -1604,47 +1611,46 @@ export function $_inElement(
       if (mode === IN_ELEMENT_CLEAR) {
         appendRef.innerHTML = '';
       }
-      // Precise teardown for explicit modes: snapshot the children present just
-      // before we render so teardown removes ONLY the nodes we add — leaving
-      // any pre-existing content intact (append mode) / the target empty (clear
-      // mode). A 3-arg (legacy) call keeps the historic `innerHTML=''` wipe.
-      const explicit = mode !== undefined;
-      const preExisting: Set<ChildNode> | null = explicit
-        ? new Set(Array.from(appendRef.childNodes))
-        : null;
-      // Under the Ember native runtime the block renders in a scope of its
-      // own, a render node below the wrapper, as Glimmer gives an in-element
-      // a node of its own in the render tree. What the block renders is a
-      // tree child of the scope, so the render tree lists it there, with the
-      // destination and the bounds of the block in it, and not among what the
-      // enclosing component renders in place. The scope's rendered nodes are
-      // the block's nodes in the destination; the wrapper, which stands where
-      // the in-element is written, renders none, so the first and the last
-      // node of the blocks around it are never read from the destination.
-      let scope = host;
+      // The block renders in a scope of its own, a render node below the
+      // in-element, as Glimmer gives an in-element a block of its own. The
+      // scope's rendered nodes are the block's nodes in the destination, and
+      // no one else's: what the block removes when it leaves (`removeBlock`).
+      // They are not rendered nodes of the context the in-element is written
+      // in, so the first and the last node of the blocks around it are never
+      // read from the destination.
+      // Under the Ember native runtime the scope is also the in-element's
+      // node in the render tree, with its destination and `insertBefore`:
+      // what the block renders is listed there, and not among what the
+      // enclosing component renders in place.
+      const scope: any = deferToMount
+        ? {
+            [$args]: mode === IN_ELEMENT_APPEND ? { insertBefore: null } : {},
+            [COMPONENT_ID_PROPERTY]: cId(),
+            [RENDERED_NODES_PROPERTY]: [],
+            [IN_ELEMENT_DESTINATION]: appendRef,
+          }
+        : {
+            [COMPONENT_ID_PROPERTY]: cId(),
+            [RENDERED_NODES_PROPERTY]: [],
+          };
+      if (WITH_DYNAMIC_EVAL) {
+        if (ctx?.$_eval) scope.$_eval = ctx.$_eval;
+      }
+      addToTree(host, scope);
+      // The block's elements are children of the destination and take its
+      // namespace, as Glimmer's take the one of the element they are
+      // appended to: SVG in an `<svg>`, MathML in a `<math>`, HTML in an
+      // HTML element, wherever the in-element is written. The scope
+      // provides that dom api when the in-element is written under another.
+      const destinationApi = domApiFor(appendRef, appendRef.ownerDocument, api);
+      if (destinationApi !== api) {
+        provideContext(scope, RENDERING_CONTEXT, destinationApi);
+      }
       let content;
       if (deferToMount) {
-        scope = {
-          [$args]: mode === IN_ELEMENT_APPEND ? { insertBefore: null } : {},
-          [COMPONENT_ID_PROPERTY]: cId(),
-          [RENDERED_NODES_PROPERTY]: [],
-          [IN_ELEMENT_DESTINATION]: appendRef,
-        };
-        addToTree(host, scope);
-        // The block's elements are children of the destination and take its
-        // namespace, as Glimmer's take the one of the element they are
-        // appended to: SVG in an `<svg>`, MathML in a `<math>`, HTML in an
-        // HTML element, wherever the in-element is written. The scope
-        // provides that dom api when the in-element is written under another.
-        const destinationApi = domApiFor(appendRef, appendRef.ownerDocument, api);
-        if (destinationApi !== api) {
-          provideContext(scope, RENDERING_CONTEXT, destinationApi);
-        }
         // The scope is the active render scope while the block renders, as a
         // slot is for its block (`createSlot`): the control flow at the top of
-        // the block (`{{#if}}` / `{{#each}}`) takes it as its tree parent. It
-        // is rendered as a render node: its rendered nodes are the block's
-        // roots, with the text nodes of its text and bindings.
+        // the block (`{{#if}}` / `{{#each}}`) takes it as its tree parent.
         pushParentContext(scope);
         try {
           content = $_fin(roots(scope) as never, scope);
@@ -1652,29 +1658,92 @@ export function $_inElement(
           popParentContext();
         }
       } else {
-        content = roots(scope);
+        content = $_fin(roots(scope) as never, scope);
       }
+      // It is rendered as a render node: its rendered nodes are the block's
+      // roots, with the text nodes of its text and bindings.
       renderElement(api, scope, appendRef, content as never);
       let removed = false;
       return (destroyContent: boolean) => {
         if (removed) return;
         removed = true;
-        unregisterFromParent(content as ComponentLike[]);
+        // The block's nodes leave the destination, from the first to the
+        // last, read while its render nodes are alive.
+        removeBlock(
+          appendRef,
+          blockEdge(scope, appendRef, true),
+          blockEdge(scope, appendRef, false),
+        );
+        unregisterFromParent(content as unknown as ComponentLike);
         if (destroyContent) {
+          if (!deferToMount) {
+            // Outside the Ember native runtime a root of the block may be no
+            // tree child of the scope (an Ember host's compiler hands the
+            // control flow of a block another context): the roots are
+            // destroyed themselves.
+            destroyElementSync(
+              (scope[RENDERED_NODES_PROPERTY] as Array<ComponentLike | Node>).slice(),
+              false,
+              api,
+            );
+          }
           destroyElementSync(content as unknown as ComponentLike, false, api);
         }
-        if (preExisting !== null) {
-          const current = Array.from(appendRef.childNodes);
-          for (let i = 0; i < current.length; i++) {
-            const child = current[i];
-            if (!preExisting.has(child) && child.parentNode === appendRef) {
-              appendRef.removeChild(child);
-            }
-          }
-        } else {
-          appendRef.innerHTML = '';
-        }
       };
+  }
+}
+
+/**
+ * The first (`fromStart`) / last node in `parent` of what the render node
+ * `item` renders now: the live edge of a block, as Glimmer's `firstNode()` /
+ * `lastNode()` of a block are. A node that is no child of `parent` (any more)
+ * is none of them.
+ */
+function blockEdge(item: unknown, parent: Node, fromStart: boolean): Node | null {
+  if (item === null || typeof item !== 'object') return null;
+  if (typeof (item as Node).nodeType === 'number') {
+    return (item as Node).parentNode === parent ? (item as Node) : null;
+  }
+  if (!EMBER_NATIVE && 'branchDomNodes' in item) {
+    // An `{{#if}}` block outside the Ember native runtime, where its rendered
+    // nodes are not kept live: its placeholder is its last node, and the
+    // branch it renders now comes before it.
+    const block = item as IfCondition;
+    return (
+      (fromStart
+        ? (blockEdge(block.prevComponent, parent, true) ??
+          blockEdge(block.branchDomNodes, parent, true))
+        : null) ?? blockEdge(block.placeholder, parent, fromStart)
+    );
+  }
+  const list = Array.isArray(item)
+    ? item
+    : ((item as Record<PropertyKey, unknown>)[RENDERED_NODES_PROPERTY] as unknown[] | undefined);
+  if (!Array.isArray(list)) return null;
+  const length = list.length;
+  for (let i = 0; i < length; i++) {
+    const found = blockEdge(list[fromStart ? i : length - 1 - i], parent, fromStart);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/**
+ * Take a block out of `parent`: its nodes from `first` to `last`, as Glimmer
+ * clears the bounds of a block. What is in `parent` before the first and
+ * after the last node is not the block's, whoever put it there and when (the
+ * destination's own content, another `{{#in-element}}` block). A block whose
+ * nodes are gone (someone emptied the destination) takes nothing out.
+ */
+function removeBlock(parent: Node, first: Node | null, last: Node | null): void {
+  if (first === null || last === null) return;
+  if (first !== last && (first.compareDocumentPosition(last) & 4) === 0) return;
+  let node: Node | null = first;
+  while (node !== null) {
+    const next: Node | null = node.nextSibling;
+    parent.removeChild(node);
+    if (node === last) return;
+    node = next;
   }
 }
 
@@ -1705,6 +1774,13 @@ function followDestination(
     current = next as HTMLElement;
     remove = render(current);
   });
+  if (watch.isConst) {
+    // The destination reads nothing that can change: there is nothing to
+    // follow, and the in-element's own destructor removes the rendering.
+    stop();
+    watch.destroy();
+    return;
+  }
   // The block's content in the destination it moved to goes with the render
   // context (the in-element's own destructor removes the first rendering).
   registerDestructor(ctx, stop, () => {
