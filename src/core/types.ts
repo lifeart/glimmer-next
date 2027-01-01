@@ -112,6 +112,11 @@ export interface DOMApi {
   addEventListener(element: Node, event: string, handler: EventListener): (() => void) | undefined | void;
   clearChildren(parent: Node): void;
   isNode(value: unknown): value is Node;
+  /**
+   * The namespace of the elements the api creates, when it is not HTML's (the
+   * SVG and MathML api). An api without it creates what the HTML parser does.
+   */
+  readonly ns?: string;
 }
 
 // ============================================
