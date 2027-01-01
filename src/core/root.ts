@@ -76,23 +76,27 @@ export function createRoot(document?: Document): Root {
  * primitive / nullish, and not a gxt renderable (a component instance or a
  * renderable array, which keep their historic static rendering).
  *
- * Under the Ember native runtime an array of primitives is such a value too:
- * it is data, not a renderable array, and the binding renders it as Glimmer
- * does, as its text (`String(["a", 1])` is `a,1`).
+ * Under the Ember native runtime an array is such a value too, whatever its
+ * items are (strings, objects, functions): it is data, and the binding
+ * renders it as Glimmer does, as its text (`String(["a", 1])` is `a,1`), and
+ * follows the value. Only an array that holds a render node (a component, a
+ * control-flow node) is a renderable array there.
  */
 function isNativeContentValue(value: unknown): boolean {
   if (isPrimitive(value) || isEmpty(value)) return false;
-  if (isArray(value)) return isNativeRuntime() && isDataArray(value);
+  if (isArray(value)) return isNativeRuntime() && !holdsRenderNode(value);
   if (typeof value === 'object' && RENDERED_NODES_PROPERTY in (value as object)) return false;
   return true;
 }
 
-function isDataArray(value: unknown[]): boolean {
+// Whether an item of `value` is a render node. (Its own items only: an array
+// of data may hold itself.)
+function holdsRenderNode(value: unknown[]): boolean {
   for (let i = 0; i < value.length; i++) {
     const item = value[i];
-    if (!isPrimitive(item) && !isEmpty(item)) return false;
+    if (typeof item === 'object' && item !== null && RENDERED_NODES_PROPERTY in item) return true;
   }
-  return true;
+  return false;
 }
 
 /**
