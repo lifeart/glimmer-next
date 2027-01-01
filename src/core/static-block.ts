@@ -20,7 +20,7 @@
  *
  * See RESEARCH_LIST_TRACKING_OPTIMIZATION.md §2.A1 / §4.
  */
-import type { DOMApi } from '@/core/types';
+import type { ComponentLike, DOMApi } from '@/core/types';
 import type { DestructorFn } from '@/core/glimmer/destroyable';
 import { $prop, $attr, $ev, $nativeClass, EVENT_TYPE } from '@/core/dom';
 
@@ -51,6 +51,9 @@ export interface StaticBlockDef {
     api: DOMApi,
     values: readonly unknown[],
     destructors: DestructorFn[],
+    // The row's render context (Ember compat build): the tree parent of a
+    // text slot's value that is no text.
+    ctx?: ComponentLike,
   ): Node;
   /**
    * Frame-mode clone (src/core/control-flow/list-frames.ts): clone the block
@@ -150,6 +153,7 @@ class StaticBlock implements StaticBlockDef {
     api: DOMApi,
     values: readonly unknown[],
     destructors: DestructorFn[],
+    ctx?: ComponentLike,
   ): Node {
     const root = this.cloneRoot(api);
     const slots = this.slots;
@@ -162,7 +166,15 @@ class StaticBlock implements StaticBlockDef {
       const kind = slot.k;
       if (kind === 'text') {
         // same code path as `_DOM`'s sole-child text optimization
-        $ev(api, node, EVENT_TYPE.TEXT_CONTENT, value as never, destructors);
+        if (WITH_EMBER_INTEGRATION && !EMBER_NATIVE) {
+          // Ember compat: the value is dynamic content, as in every other
+          // element the host renders. Text is the element's text, as below;
+          // the first value that is trusted HTML, a node, a component or a
+          // helper hands the slot to the host's content binding (`$ev`).
+          $ev(api, node, EVENT_TYPE.TEXT_CONTENT, value as never, destructors, ctx);
+        } else {
+          $ev(api, node, EVENT_TYPE.TEXT_CONTENT, value as never, destructors);
+        }
       } else if (kind === 'class') {
         // Ember (native and compat): Glimmer's class attribute (dom.ts
         // nativeClassAttribute).

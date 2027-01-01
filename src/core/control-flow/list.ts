@@ -1392,11 +1392,13 @@ export class BasicListComponent<T extends { id: number }> {
     const block = this.block;
     if (block !== null && !IN_SSR_ENV && !isRehydrationScheduled()) {
       const destructors: Destructors = [];
-      const row = block.create(
-        this.api,
-        this.blockValues!(item, idx, bodyCtx),
-        destructors,
-      );
+      const values = this.blockValues!(item, idx, bodyCtx);
+      // Ember compat: the row's context, for a text slot whose value is no
+      // text (static-block.ts).
+      const row =
+        WITH_EMBER_INTEGRATION && !EMBER_NATIVE
+          ? block.create(this.api, values, destructors, bodyCtx)
+          : block.create(this.api, values, destructors);
       if (destructors.length > 0) {
         registerDestructorBatch(bodyCtx, destructors);
       }

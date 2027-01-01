@@ -431,18 +431,18 @@ function createYieldExpression(
   }
 
   // Collect yield params. Under the Ember dialect a param that holds a
-  // `(component …)` (also inside another helper, as `(hash c=(component …))`)
-  // is kept as a value: the yield serializer builds it with the enclosing
-  // render context, which the call names its site by. Every other param is
-  // serialized here.
-  let holdsComponentCurry = false;
+  // `(component …)` or a `(helper …)` (also inside another helper, as
+  // `(hash c=(component …))`) is kept as a value: the yield serializer builds
+  // it with the enclosing render context, which the call names its site by.
+  // Every other param is serialized here.
+  let holdsCurry = false;
   const blockParams = node.params.map((p) => {
     const result = getVisit(ctx)(ctx, p, false);
     if (result === null) return '';
     if (typeof result === 'string') return result;
     if (isSerializedValue(result)) {
-      if (ctx.flags.WITH_EMBER_INTEGRATION === true && hasComponentCurry(result)) {
-        holdsComponentCurry = true;
+      if (ctx.flags.WITH_EMBER_INTEGRATION === true && hasSitedCurry(result)) {
+        holdsCurry = true;
         return result;
       }
       return serializeValueToString(result, ctx);
@@ -450,7 +450,7 @@ function createYieldExpression(
     return '';
   });
 
-  if (holdsComponentCurry) {
+  if (holdsCurry) {
     return {
       _nodeType: 'control',
       type: 'yield',
@@ -1042,16 +1042,26 @@ function createSelfClosingComponentNode(
   };
 }
 
-/** Whether `value` is a `(component …)` call, or a helper call with one among its arguments. */
-function hasComponentCurry(value: SerializedValue): boolean {
-  if (value.kind === 'getter') return hasComponentCurry(value.value);
+/**
+ * Whether `value` is a `(component …)` or `(helper …)` call, whose call passes
+ * its site, or a helper call with one among its arguments.
+ */
+function hasSitedCurry(value: SerializedValue): boolean {
+  if (value.kind === 'getter') return hasSitedCurry(value.value);
   if (value.kind !== 'helper') return false;
-  if (value.name === 'component' || value.name === SYMBOLS.COMPONENT_HELPER) return true;
+  if (
+    value.name === 'component' ||
+    value.name === 'helper' ||
+    value.name === SYMBOLS.COMPONENT_HELPER ||
+    value.name === SYMBOLS.HELPER_HELPER
+  ) {
+    return true;
+  }
   for (const arg of value.positional) {
-    if (hasComponentCurry(arg)) return true;
+    if (hasSitedCurry(arg)) return true;
   }
   for (const arg of value.named.values()) {
-    if (hasComponentCurry(arg)) return true;
+    if (hasSitedCurry(arg)) return true;
   }
   return false;
 }

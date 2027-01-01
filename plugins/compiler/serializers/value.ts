@@ -1149,7 +1149,7 @@ function buildSpecialHelper(
       named,
       ctxName,
       sourceRange,
-      name === SYMBOLS.COMPONENT_HELPER
+      hasCurrySite(name)
     );
   }
 
@@ -1167,16 +1167,30 @@ function buildSpecialHelper(
   }
 
   const namedObj = buildNamedArgsObject(ctx, named, ctxName);
-  return B.call(callee, [B.array(posArgs), namedObj], sourceRange);
+  const callArgs: JSExpression[] = [B.array(posArgs), namedObj];
+  return B.call(
+    callee,
+    hasCurrySite(name) ? withCurrySite(ctx, callArgs, ctxName) : callArgs,
+    sourceRange
+  );
 }
 
 /**
- * The arguments of a `(component …)` call with its call site. Under the Ember
- * dialect (WITH_EMBER_INTEGRATION) the render context and a per-template site
- * index follow the two arguments: together they name the expression, so the
- * host can keep its curried value while the definition stays the same, as
- * Glimmer's curry reference does (the native runtime does it in `$_curry`).
- * A standalone build's call is unchanged.
+ * Whether the curry call of `symbol` passes its call site: `(component …)`
+ * and `(helper …)`, whose curried value the host keeps while the definition
+ * stays the same. A `(modifier …)` call does not.
+ */
+function hasCurrySite(symbol: string): boolean {
+  return symbol === SYMBOLS.COMPONENT_HELPER || symbol === SYMBOLS.HELPER_HELPER;
+}
+
+/**
+ * The arguments of a `(component …)` or `(helper …)` call with its call site.
+ * Under the Ember dialect (WITH_EMBER_INTEGRATION) the render context and a
+ * per-template site index follow the two arguments: together they name the
+ * expression, so the host can keep its curried value while the definition
+ * stays the same, as Glimmer's curry reference does (the native runtime does
+ * it in `$_curry`). A standalone build's call is unchanged.
  */
 function withCurrySite(
   ctx: CompilerContext,
@@ -1214,9 +1228,9 @@ function buildNativeCurryCall(
   // curried HELPER rendered without arguments (`{{helper "name"}}`, `{{h}}`)
   // reaches the host helper manager with its owner (a by-name definition).
   const args: JSExpression[] = [B.array(posArgs), namedObj, B.id(ctxName)];
-  // `(component …)` passes its call-site index too: with the render context
-  // it names the expression, whose curried value the runtime keeps while the
-  // definition stays the same (`$_curry`).
+  // `(component …)` and `(helper …)` pass their call-site index too: with the
+  // render context it names the expression, whose curried value the runtime
+  // keeps while the definition stays the same (`$_curry`).
   if (withSite) args.push(B.num(ctx.helperSiteCounter++));
   return B.call(callee, args, sourceRange);
 }
@@ -1842,7 +1856,7 @@ function buildBuiltInHelper(
     symbol === SYMBOLS.HELPER_HELPER ||
     symbol === SYMBOLS.MODIFIER_HELPER
   ) {
-    const isComponent = symbol === SYMBOLS.COMPONENT_HELPER;
+    const withSite = hasCurrySite(symbol);
     if (ctx.flags.EMBER_NATIVE) {
       return buildNativeCurryCall(
         ctx,
@@ -1851,7 +1865,7 @@ function buildBuiltInHelper(
         named,
         ctxName,
         sourceRange,
-        isComponent
+        withSite
       );
     }
     const posArgs = positional.map(arg => brandArgGetter(ctx, buildValue(ctx, arg, ctxName)));
@@ -1859,7 +1873,7 @@ function buildBuiltInHelper(
     const callArgs: JSExpression[] = [B.array(posArgs), namedObj];
     return B.call(
       helperId,
-      isComponent ? withCurrySite(ctx, callArgs, ctxName) : callArgs,
+      withSite ? withCurrySite(ctx, callArgs, ctxName) : callArgs,
       sourceRange
     );
   }
