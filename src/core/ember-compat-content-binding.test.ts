@@ -24,7 +24,8 @@ import { cId } from './tree';
 import { cell } from './reactive';
 import { syncDom } from './runtime';
 import { isTagLike } from './shared';
-import { bindNativeContent } from './dom';
+import { bindNativeContent, $CONTENT_UNIT_SYMBOL } from './dom';
+import { $_MANAGERS } from './manager-integration';
 import { HOST_HOOKS, registerHostHooks } from './host-hooks';
 import { isNativeRuntime, type NativeContentBinding } from './native-content';
 
@@ -153,6 +154,50 @@ describe('Ember compat: a host content binding renders content outside an elemen
     state.update('text');
     await syncDom();
     expect(html()).toBe('text|<em>const</em>');
+  });
+
+  test('a content unit is marked; the render node of an invocation is not', () => {
+    // What the host component manager renders, as a content value and invoked.
+    const Content = { kind: 'a content value' };
+    const Invoked = { kind: 'an invoked component' };
+    const contexts = new Map<unknown, Array<Record<symbol, unknown>>>([
+      [Content, []],
+      [Invoked, []],
+    ]);
+    const saved = { ...$_MANAGERS.component };
+    $_MANAGERS.component.canHandle = (value: unknown) => contexts.has(value);
+    $_MANAGERS.component.handle = ((value: unknown, _args: unknown, _fw: unknown, ctx: never) => {
+      contexts.get(value)!.push(ctx);
+      return em('rendered');
+    }) as unknown as typeof $_MANAGERS.component.handle;
+    registerHostHooks({
+      contentBinding: bindNativeContent,
+      classifyContent: (value) => (value === Content ? 'component' : undefined),
+    });
+    try {
+      const inner = compileCompat('{{yield}}');
+      const Yield = function Yield() {
+        return { [COMPONENT_ID_PROPERTY]: cId(), [$template]: inner };
+      };
+      const state = cell<unknown>(Content);
+      compat.render(
+        compileCompat('{{state.value}}|<Invoked />|<Yield><Invoked /></Yield>', {
+          state,
+          Invoked,
+          Yield,
+        }),
+      );
+      expect(html()).toBe('<em>rendered</em>|<em>rendered</em>|<em>rendered</em>');
+      expect(contexts.get(Content)!.map((ctx) => ctx[$CONTENT_UNIT_SYMBOL])).toEqual([true]);
+      // One of these is a slot's node, which has the shape of a content unit.
+      expect(contexts.get(Invoked)!.map((ctx) => ctx[$CONTENT_UNIT_SYMBOL])).toEqual([
+        undefined,
+        undefined,
+      ]);
+    } finally {
+      $_MANAGERS.component.canHandle = saved.canHandle;
+      $_MANAGERS.component.handle = saved.handle;
+    }
   });
 
   test('the binding gets the content formula and applies the value read on creation', async () => {

@@ -63,6 +63,9 @@ export interface ResolvedCurried {
 
 const KIND_NAMES = ['component', 'helper', 'modifier'];
 
+// The curried value each call site of a render context gave last (`$_curry`).
+const SITES = new WeakMap<object, Map<number, unknown>>();
+
 
 /** Unwrap one literal-or-thunk argument (EMBER_NATIVE argument convention). */
 function argValue(value: unknown): unknown {
@@ -75,16 +78,41 @@ function argValue(value: unknown): unknown {
  * Glimmer curry reference, the enclosing formula tracks it, so a changed
  * definition produces a new curried value. A nullish definition curries to
  * itself (Glimmer: `(component null)` renders nothing).
+ *
+ * With a call `site` (the compiler numbers the `(component …)` expressions of
+ * a template) the curried value is kept per site and render context while the
+ * definition is the same, again like a Glimmer curry reference: an expression
+ * around it that is evaluated again — `{{if this.n (component X a=this.a)}}`
+ * after `n` changed — gives the value it gave before, so the component
+ * rendered from it stays. Its arguments are those of the latest evaluation.
  */
 export function $_curry(
   kind: CurriedKind,
   params: readonly unknown[],
   named: Readonly<Record<string, unknown>>,
   ctx?: unknown,
+  site?: number,
 ): unknown {
   const definition = argValue(params[0]);
   if (definition === null || definition === undefined) {
     return definition;
+  }
+  let sites: Map<number, unknown> | undefined;
+  if (site !== undefined && typeof ctx === 'object' && ctx !== null) {
+    sites = SITES.get(ctx);
+    if (sites === undefined) {
+      SITES.set(ctx, (sites = new Map()));
+    } else {
+      const kept = sites.get(site);
+      const keptState = getCurried(kept) as
+        | { definition: unknown; positional: unknown; named: unknown }
+        | undefined;
+      if (keptState !== undefined && keptState.definition === definition) {
+        keptState.positional = params.slice(1);
+        keptState.named = named;
+        return kept;
+      }
+    }
   }
   if (
     kind !== CURRIED_COMPONENT &&
@@ -120,6 +148,7 @@ export function $_curry(
     );
   };
   (curried as unknown as Record<symbol, CurriedState>)[CURRIED] = state;
+  if (sites !== undefined) sites.set(site!, curried);
   return curried;
 }
 

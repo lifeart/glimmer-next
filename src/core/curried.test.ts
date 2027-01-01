@@ -39,6 +39,79 @@ describe('curried values (G9)', () => {
     expect(f.value).toBe(B);
   });
 
+  describe('with a call site', () => {
+    const def = function Cmp() {};
+
+    test('one value per site and render context while the definition is the same', () => {
+      const ctx = {};
+      const first = $_curry(CURRIED_COMPONENT, [() => def], {}, ctx, 0);
+      expect($_curry(CURRIED_COMPONENT, [() => def], {}, ctx, 0)).toBe(first);
+      // another site, another render context
+      expect($_curry(CURRIED_COMPONENT, [() => def], {}, ctx, 1)).not.toBe(first);
+      expect($_curry(CURRIED_COMPONENT, [() => def], {}, {}, 0)).not.toBe(first);
+      // and the first site still has its value
+      expect($_curry(CURRIED_COMPONENT, [() => def], {}, ctx, 0)).toBe(first);
+    });
+
+    test('a changed definition is a new value, which is kept in its turn', () => {
+      const ctx = {};
+      const other = function Other() {};
+      const which = cell<unknown>(def);
+      const read = () => $_curry(CURRIED_COMPONENT, [() => which.value], {}, ctx, 0);
+      const first = read();
+      which.update(other);
+      const second = read();
+      expect(second).not.toBe(first);
+      expect(getCurried(second)!.definition).toBe(other);
+      expect(read()).toBe(second);
+      // back to the first definition: a new value (the site keeps the last one)
+      which.update(def);
+      expect(read()).not.toBe(first);
+    });
+
+    test('the kept value has the arguments of the latest evaluation, still lazy', () => {
+      const ctx = {};
+      let reads = 0;
+      const a = () => {
+        reads++;
+        return 'a';
+      };
+      const b = () => {
+        reads++;
+        return 'b';
+      };
+      const first = $_curry(CURRIED_COMPONENT, [() => def, a], { x: a }, ctx, 0);
+      const second = $_curry(CURRIED_COMPONENT, [() => def, b], { x: b }, ctx, 0);
+      expect(second).toBe(first);
+      expect(getCurried(first)!.positional).toEqual([b]);
+      expect(getCurried(first)!.named).toEqual({ x: b });
+      expect(resolveCurried(first).positional).toEqual([b]);
+      expect(reads).toBe(0);
+    });
+
+    test('a nullish definition is itself, and does not take the place of the kept value', () => {
+      const ctx = {};
+      const which = cell<unknown>(def);
+      const read = () => $_curry(CURRIED_COMPONENT, [() => which.value], {}, ctx, 0);
+      const first = read();
+      which.update(null);
+      expect(read()).toBe(null);
+      which.update(def);
+      expect(read()).toBe(first);
+    });
+
+    test('without a render context there is nothing to keep the value on', () => {
+      const first = $_curry(CURRIED_COMPONENT, [() => def], {}, undefined, 0);
+      expect($_curry(CURRIED_COMPONENT, [() => def], {}, undefined, 0)).not.toBe(first);
+    });
+
+    test('control: without a site every call is a new value', () => {
+      const ctx = {};
+      const first = $_curry(CURRIED_COMPONENT, [() => def], {}, ctx);
+      expect($_curry(CURRIED_COMPONENT, [() => def], {}, ctx)).not.toBe(first);
+    });
+  });
+
   test('a literal (string) definition is kept as-is', () => {
     expect(getCurried($_curry(CURRIED_COMPONENT, ['my-comp'], {}))!.definition).toBe('my-comp');
   });

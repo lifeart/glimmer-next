@@ -114,7 +114,30 @@ describe('EMBER_NATIVE: modifier call sites', () => {
 describe('EMBER_NATIVE: curry sites (G9) and dynamic components', () => {
   test('(component …): definition and args are literal-or-thunk', () => {
     const c = code('{{#let (component Cmp a=this.x b=1) as |C|}}<C />{{/let}}', NATIVE, ['Cmp']);
-    expect(c).toContain('$_componentHelper([() => Cmp], { a: () => this.x, b: 1 }, this)');
+    expect(c).toContain('$_componentHelper([() => Cmp], { a: () => this.x, b: 1 }, this, 0)');
+  });
+
+  test('(component …) passes its call site; (helper …) and (modifier …) do not', () => {
+    const c = code(
+      '{{yield (component A) (component B a=1) (helper fmt) (modifier tagIt)}}',
+      NATIVE,
+      ['A', 'B', 'fmt', 'tagIt']
+    );
+    expect(c).toContain('$_componentHelper([() => A], {}, this, 0)');
+    expect(c).toContain('$_componentHelper([() => B], { a: 1 }, this, 1)');
+    expect(c).toContain('$_helperHelper([() => fmt], {}, this)');
+    expect(c).toContain('$_modifierHelper([() => tagIt], {}, this)');
+  });
+
+  test('the site is named with the render context of the block the expression is in', () => {
+    const c = code(
+      '{{#each this.rows as |row|}}<Row @c={{component Cmp a=row}} />{{/each}}',
+      NATIVE,
+      ['Cmp', 'Row']
+    );
+    const site = c.match(/\$_componentHelper\(\[\(\) => Cmp\], \{ a: [^}]+ \}, (\w+), \d+\)/);
+    expect(site, c).not.toBeNull();
+    expect(site![1]).toMatch(/^ctx\d+$/);
   });
 
   test('(helper …) / (modifier …) curry with thunked positional args', () => {
@@ -134,7 +157,7 @@ describe('EMBER_NATIVE: curry sites (G9) and dynamic components', () => {
 
   test('a curried component inside a yielded (hash) keeps thunked args', () => {
     const c = code('{{yield (hash title=(component Cmp a=2))}}', NATIVE, ['Cmp']);
-    expect(c).toContain('$_componentHelper([() => Cmp], { a: 2 }, this)');
+    expect(c).toMatch(/\$_componentHelper\(\[\(\) => Cmp\], \{ a: 2 \}, this, \d+\)/);
   });
 
   test('<@comp /> and {{component @comp}} are dynamic components', () => {
@@ -196,5 +219,58 @@ describe('EMBER_NATIVE off: historic output', () => {
     // standalone gxt keeps the historic element form.
     expect(code('<@comp />', COMPAT)).toContain('$_dc(() => $a.comp');
     expect(code('<@comp />', { IS_GLIMMER_COMPAT_MODE: true })).toContain("$_tag('@comp'");
+  });
+});
+
+describe('Ember compat: (component …) call sites', () => {
+  // `$_componentHelper([…], {…}, <render context>, <site index>)`
+  const SITE = /\$_componentHelper\(\[[^\]]*\], \{[^}]*\}, (\w+), (\d+)\)/g;
+
+  function sites(tpl: string, bindings: string[] = []) {
+    return [...code(tpl, COMPAT, bindings).matchAll(SITE)].map((m) => [m[1], Number(m[2])]);
+  }
+
+  test('the render context and a site index follow the arguments', () => {
+    const c = code('{{#let (component "x-a" a=this.x) as |C|}}<C />{{/let}}', COMPAT);
+    expect(c).toMatch(/\$_componentHelper\(\["x-a"\], \{ a: [^}]*this\.x[^}]* \}, this, 0\)/);
+  });
+
+  test('each expression of a template has its own index', () => {
+    expect(
+      sites('<Row @a={{component "x-a"}} @b={{if this.c (component "x-b")}} />', ['Row'])
+    ).toEqual([
+      ['this', 0],
+      ['this', 1],
+    ]);
+  });
+
+  test('a yielded (component …) has its site too, also inside a (hash)', () => {
+    expect(sites('{{yield (component "x-a") this.y}}')).toEqual([['this', 0]]);
+    expect(code('{{yield (component "x-a") this.y}}', COMPAT)).toContain('this.y');
+    expect(sites('{{yield (hash c=(component "x-a"))}}')).toEqual([['this', 0]]);
+  });
+
+  test('in a block the render context is the block\'s', () => {
+    const [[context]] = sites(
+      '{{#each this.rows as |row|}}<Row @c={{component "x-a" a=row}} />{{/each}}',
+      ['Row']
+    );
+    expect(context).toMatch(/^ctx\d+$/);
+  });
+
+  test('(helper …) and (modifier …) are called as before', () => {
+    const c = code('{{yield (helper "x") (modifier "y")}}', COMPAT);
+    expect(c).toContain('$_helperHelper(["x"], {})');
+    expect(c).toContain('$_modifierHelper(["y"], {})');
+  });
+
+  test('control: a standalone build passes no site', () => {
+    const standalone = { IS_GLIMMER_COMPAT_MODE: true };
+    expect(code('{{yield (component "x-a" a=this.x)}}', standalone)).toContain(
+      '$_componentHelper(["x-a"], { a: () => this.x })'
+    );
+    expect(
+      code('{{#let (component "x-a" a=this.x) as |C|}}<C />{{/let}}', standalone)
+    ).toContain('$_componentHelper(["x-a"], { a: () => this.x })');
   });
 });

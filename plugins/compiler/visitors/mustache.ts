@@ -10,7 +10,7 @@ import type { SerializedValue, HBSControlExpression, HBSNode, SourceRange } from
 import { literal, path, helper, getter, raw, isSerializedValue } from '../types';
 import { getNodeRange, resolvePath, serializeValueToString, getPathPartRanges, getPathExpressionString, hasRealBinding } from './utils';
 import { blockSlotName } from '../utils/js-utils';
-import { INTERNAL_HELPERS } from '../serializers/symbols';
+import { INTERNAL_HELPERS, SYMBOLS } from '../serializers/symbols';
 import { addError } from '../context';
 import { isLooseAppend, looseFreePathError } from './loose';
 import { isKeywordHelper, visitArgument, visitMut } from './keywords';
@@ -430,20 +430,46 @@ function createYieldExpression(
     };
   }
 
-  // Collect yield params
+  // Collect yield params. Under the Ember dialect a param that holds a
+  // `(component …)` (also inside another helper, as `(hash c=(component …))`)
+  // is kept as a value: the yield serializer builds it with the enclosing
+  // render context, which the call names its site by. Every other param is
+  // serialized here.
+  let holdsComponentCurry = false;
   const blockParams = node.params.map((p) => {
     const result = getVisit(ctx)(ctx, p, false);
     if (result === null) return '';
     if (typeof result === 'string') return result;
-    if (isSerializedValue(result)) return serializeValueToString(result, ctx);
+    if (isSerializedValue(result)) {
+      if (ctx.flags.WITH_EMBER_INTEGRATION === true && hasComponentCurry(result)) {
+        holdsComponentCurry = true;
+        return result;
+      }
+      return serializeValueToString(result, ctx);
+    }
     return '';
   });
+
+  if (holdsComponentCurry) {
+    return {
+      _nodeType: 'control',
+      type: 'yield',
+      condition: literal(''),
+      blockParams: [],
+      nativeBlockParams: blockParams,
+      children: [],
+      inverse: null,
+      key: slotName,
+      isSync: true,
+      sourceRange: range,
+    };
+  }
 
   return {
     _nodeType: 'control',
     type: 'yield',
     condition: literal(''),
-    blockParams,
+    blockParams: blockParams as string[],
     children: [],
     inverse: null,
     key: slotName,
@@ -1014,4 +1040,18 @@ function createSelfClosingComponentNode(
     children: [],
     sourceRange: range,
   };
+}
+
+/** Whether `value` is a `(component …)` call, or a helper call with one among its arguments. */
+function hasComponentCurry(value: SerializedValue): boolean {
+  if (value.kind === 'getter') return hasComponentCurry(value.value);
+  if (value.kind !== 'helper') return false;
+  if (value.name === 'component' || value.name === SYMBOLS.COMPONENT_HELPER) return true;
+  for (const arg of value.positional) {
+    if (hasComponentCurry(arg)) return true;
+  }
+  for (const arg of value.named.values()) {
+    if (hasComponentCurry(arg)) return true;
+  }
+  return false;
 }

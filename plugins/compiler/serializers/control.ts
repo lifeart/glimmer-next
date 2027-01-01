@@ -133,7 +133,10 @@ function buildYield(
   // Ember native layer: params are values built against the enclosing render
   // context (helper calls → `$_maybeHelper(…, ctxName, site)`, block-param
   // member reads → `$__tag` taps). A path is a plain read (the param getter is
-  // already lazy); every other value is built as usual.
+  // already lazy); every other value is built as usual. The Ember compat
+  // dialect keeps a param that holds a `(component …)` as a value too (the
+  // call names its site with the render context); its other params are
+  // strings.
   const paramIdentifiers = control.nativeBlockParams
     ? control.nativeBlockParams.map((p) =>
         typeof p === 'string'
