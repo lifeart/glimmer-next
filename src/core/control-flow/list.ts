@@ -807,7 +807,24 @@ export class BasicListComponent<T extends { id: number }> {
     if (hasItemRefs(key) && createRowRefs === null) {
       throw new Error(`gxt: key="${key}" needs registerItemReferenceRuntime()`);
     }
-    this.api = initDOM(ctx);
+    // Prefer the current parent context (set by $_ucw / block wrappers)
+    // over the lexical `ctx` passed by the compiler. For nested lists
+    // inside an {{#each}} body, the compiled code emits the outer
+    // component `this` as ctx, but the *actual* parent in the render
+    // tree is the UnstableChildWrapper created per-iteration. Linking
+    // the list to that wrapper (rather than the top-level component)
+    // ensures the list is destroyed when its enclosing iteration is
+    // torn down, so its opcode on the source cell is unregistered.
+    const parentCtx = EMBER_NATIVE
+      ? (nativeTreeParent(getParentContext() as any, ctx as any) as unknown as Component<any>)
+      : (getParentContext() as Component<any> | null) || ctx;
+    // The dom api of the list, which its rows are created with (a row's
+    // context is seeded with it). Under the Ember native runtime it is the
+    // one in effect at the list's parent in the render tree, not at `ctx`:
+    // the compiler hands a list the component whose template holds it, and
+    // the list may be below a namespace provider of that template
+    // (`<svg>{{#each …}}`) or in the scope of an `{{#in-element}}`.
+    this.api = initDOM(EMBER_NATIVE ? parentCtx : ctx);
     if (inverseFn) {
       this.inverseFn = inverseFn;
     }
@@ -824,17 +841,6 @@ export class BasicListComponent<T extends { id: number }> {
         this.$_eval = ctx.$_eval;
       }
     }
-    // Prefer the current parent context (set by $_ucw / block wrappers)
-    // over the lexical `ctx` passed by the compiler. For nested lists
-    // inside an {{#each}} body, the compiled code emits the outer
-    // component `this` as ctx, but the *actual* parent in the render
-    // tree is the UnstableChildWrapper created per-iteration. Linking
-    // the list to that wrapper (rather than the top-level component)
-    // ensures the list is destroyed when its enclosing iteration is
-    // torn down, so its opcode on the source cell is unregistered.
-    const parentCtx = EMBER_NATIVE
-      ? (nativeTreeParent(getParentContext() as any, ctx as any) as unknown as Component<any>)
-      : (getParentContext() as Component<any> | null) || ctx;
     // @ts-expect-error typings error
     addToTree(parentCtx, this, 'from list constructor');
     this[RENDERED_NODES_PROPERTY] = [];
@@ -867,11 +873,15 @@ export class BasicListComponent<T extends { id: number }> {
     // Nor for the rows built with a reference to their item (`hasItemRefs`):
     // the block's values read the item itself (the compiler emits no block
     // for them).
+    // Nor for a list of SVG or MathML elements (an api with a namespace): the
+    // block's markup is parsed as HTML, which gives HTML elements. Asked once
+    // for the list, not for a row.
     if (
       block !== undefined &&
       blockValues !== undefined &&
       this.recycleImpl === undefined &&
-      !hasItemRefs(key)
+      !hasItemRefs(key) &&
+      this.api.ns === undefined
     ) {
       this.block = block;
       this.blockValues = blockValues;
