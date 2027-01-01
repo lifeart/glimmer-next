@@ -131,6 +131,12 @@ export const RECYCLE_IMPORT = '@lifeart/gxt/recycle';
 export const ITEM_REFS_IMPORT = '@lifeart/gxt/item-references';
 export const ITEM_REFS_SYMBOLS: readonly string[] = ['$_itemRefKey'];
 
+// Dedicated entry for the SVG and MathML dom api of the Ember native runtime
+// for an element outside a template: imported, for its side effect, only by a
+// module whose templates have foreign content (CompileResult.usedForeignDom),
+// under EMBER_NATIVE.
+export const FOREIGN_DOM_IMPORT = '@lifeart/gxt/foreign-dom';
+
 // Ember `{{mount}}` keyword (EMBER_NATIVE): the compiler emits a call of
 // `$_mount`, a function of the HOST. It is no export of gxt: a module whose
 // templates use the keyword (CompileResult.usedMount) imports it from the

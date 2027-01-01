@@ -1,4 +1,4 @@
-import { NS_SVG, NS_XMLNS, NS_XLINK } from '@/core/namespaces';
+import { NS_SVG, NS_MATHML, NS_XMLNS, NS_XLINK } from '@/core/namespaces';
 import type { DOMApi } from './dom-api';
 
 /**
@@ -77,4 +77,44 @@ export class ForeignBrowserDOMApi implements DOMApi {
   insert(parent: Element, child: Element, anchor?: Node | null) {
     parent.insertBefore(child, anchor || null);
   }
+}
+
+// The SVG and MathML elements whose content the HTML parser creates by the
+// HTML rules (the parser lowercases tag names: `<foreignobject>` is one too).
+// https://html.spec.whatwg.org/multipage/parsing.html#html-integration-point
+const SVG_HTML_CONTENT = /^(foreignobject|desc|title)$/;
+// https://html.spec.whatwg.org/multipage/parsing.html#mathml-text-integration-point
+const MATHML_HTML_CONTENT = /^(mi|mo|mn|ms|mtext)$/;
+const HTML_ENCODING = /^(text\/html|application\/xhtml\+xml)$/i;
+
+/**
+ * The dom api for what renders as a child of `parent` when that is foreign
+ * content, as the HTML parser decides the namespace of an element's children:
+ * SVG in an `<svg>`, MathML in a `<math>`. `undefined` for a parent whose
+ * children are HTML: an HTML element, an HTML integration point
+ * (`<foreignObject>`, `<mi>`, …).
+ * https://html.spec.whatwg.org/multipage/parsing.html#tree-construction-dispatcher
+ *
+ * `current` is returned when it is that api already.
+ */
+export function foreignDomApiFor(
+  parent: Node,
+  document: Document,
+  current?: unknown,
+): ForeignBrowserDOMApi | undefined {
+  const { namespaceURI, localName } = parent as Element;
+  const name = localName ? localName.toLowerCase() : '';
+  const foreign =
+    namespaceURI === NS_SVG
+      ? !SVG_HTML_CONTENT.test(name)
+      : namespaceURI === NS_MATHML &&
+        !MATHML_HTML_CONTENT.test(name) &&
+        !(
+          name === 'annotation-xml' &&
+          HTML_ENCODING.test((parent as Element).getAttribute('encoding') || '')
+        );
+  if (!foreign) return undefined;
+  return current instanceof ForeignBrowserDOMApi && current.ns === namespaceURI
+    ? current
+    : new ForeignBrowserDOMApi(document, namespaceURI!);
 }

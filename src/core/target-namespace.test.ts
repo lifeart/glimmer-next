@@ -11,6 +11,11 @@
  * namespace of its children: SVG in an `<svg>`, MathML in a `<math>`, HTML in
  * an HTML element and in an HTML integration point.
  *
+ * Under the Ember native runtime `domApiFor` answers with the SVG or MathML
+ * api when the foreign dom api is registered (`@lifeart/gxt/foreign-dom`,
+ * which the runtime compiler these tests compile with imports). The last
+ * block is a build where no module registered it.
+ *
  * Templates are compiled with the native flags and bound to the main entry,
  * with the native dynamic-content binding registered, as in
  * in-element-render-node.test.ts.
@@ -28,7 +33,8 @@ import { destroyElementSync } from './destroy';
 import { tagFor, dirtyCell } from './tags';
 import { syncDom } from './runtime';
 import { setNativeContentBinding } from './native-content';
-import { domApiFor } from './provider';
+import { domApiFor, registerForeignDomApi } from './provider';
+import { foreignDomApiFor } from './foreign-api';
 import { HTMLBrowserDOMApi } from './dom-api';
 import { NS_HTML, NS_MATHML, NS_SVG } from './namespaces';
 import { compileTemplateSource } from '../../plugins/runtime-compiler';
@@ -329,6 +335,66 @@ describe('the namespace of the element a template renders into', () => {
       await set(state, 'destination', svg);
       expect(namespaces(dest)).toEqual([]);
       expect(namespaces(svg)).toEqual(['a svg']);
+    });
+  });
+
+  // A build whose templates have no SVG or MathML element imports no
+  // `@lifeart/gxt/foreign-dom`: what it renders into an SVG or MathML element
+  // is created by the HTML api.
+  describe('without the foreign dom api (Ember native runtime)', () => {
+    beforeEach(() => {
+      registerForeignDomApi(undefined);
+    });
+
+    afterEach(() => {
+      registerForeignDomApi(foreignDomApiFor);
+    });
+
+    test('domApiFor gives the HTML api for an SVG and a MathML element', () => {
+      const html = domApiFor(element(NS_HTML, 'div'), fixture.document);
+      expect(String(html)).toBe('html:dom-api');
+      expect(domApiFor(element(NS_SVG, 'svg'), fixture.document)).toBe(html);
+      expect(domApiFor(element(NS_SVG, 'g'), fixture.document)).toBe(html);
+      expect(domApiFor(element(NS_MATHML, 'math'), fixture.document)).toBe(html);
+      expect(domApiFor(element(NS_MATHML, 'mrow'), fixture.document)).toBe(html);
+    });
+
+    test('a root in an <svg> creates HTML elements', async () => {
+      const state = { show: false };
+      const svg = element(NS_SVG, 'svg');
+      renderRoot(
+        withSelf(compileNative('<a></a><title></title>{{#if this.show}}<b></b>{{/if}}'), state),
+        svg,
+      );
+      expect(namespaces(svg)).toEqual(['a html', 'title html']);
+
+      await set(state, 'show', true);
+      expect(namespaces(svg)).toEqual(['a html', 'title html', 'b html']);
+    });
+
+    test('an {{#in-element}} into an SVG or a MathML element creates HTML elements', () => {
+      const svg = element(NS_SVG, 'svg', fixture.document.body);
+      const math = element(NS_MATHML, 'math', fixture.document.body);
+      render(
+        compileNative(
+          '{{#in-element svg}}<a></a>{{/in-element}}{{#in-element math}}<a></a>{{/in-element}}',
+          { svg, math },
+        ),
+      );
+      expect(namespaces(svg)).toEqual(['a html']);
+      expect(namespaces(math)).toEqual(['a html']);
+    });
+
+    test('an <svg> of a template still creates SVG elements', () => {
+      render(compileNative('<svg><g></g></svg><p></p>'));
+      expect(namespaces(fixture.container)).toEqual(['svg svg', 'g svg', 'p html']);
+    });
+
+    test('registered again, a root in an <svg> creates SVG elements', () => {
+      registerForeignDomApi(foreignDomApiFor);
+      const svg = element(NS_SVG, 'svg');
+      renderRoot(compileNative('<a></a><title></title>'), svg);
+      expect(namespaces(svg)).toEqual(['a svg', 'title svg']);
     });
   });
 });

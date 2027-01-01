@@ -72,6 +72,11 @@ export { escapeBindingName };
 import { GXT_RUNTIME_SYMBOLS, setupGlobalScope, isGlobalScopeReady } from '../src/core/runtime-scope';
 export { GXT_RUNTIME_SYMBOLS, setupGlobalScope, isGlobalScopeReady };
 import { $_fin } from '../src/core/dom';
+// A template compiled at runtime may have SVG or MathML elements, or render
+// into one: the Ember native runtime's dom api for them is registered with
+// the compiler, as an AOT module registers it by importing
+// `@lifeart/gxt/foreign-dom`.
+import '../src/core/foreign-dom';
 
 /**
  * Compile options for runtime compilation

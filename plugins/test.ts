@@ -27,6 +27,7 @@ import {
   MAIN_IMPORT,
   ITEM_REFS_IMPORT,
   ITEM_REFS_SYMBOLS,
+  FOREIGN_DOM_IMPORT,
   MOUNT_SYMBOL,
 } from './symbols';
 import {
@@ -79,6 +80,17 @@ function withItemRefsImport(moduleCode: string, usedItemRefs: boolean): string {
   if (!usedItemRefs) return moduleCode;
   if (ITEM_REFS_IMPORT_FROM_RE.test(moduleCode)) return moduleCode;
   return `${ITEM_REFS_IMPORT_STATEMENT}\n${moduleCode}`;
+}
+
+// The SVG and MathML dom api of the Ember native runtime for an element
+// outside a template ('@lifeart/gxt/foreign-dom'), imported for its side
+// effect by a module whose templates have foreign content
+// (CompileResult.usedForeignDom) and by no other, so it is in no build whose
+// templates have none. Outside EMBER_NATIVE the runtime reads that api
+// directly, and nothing is imported.
+function withForeignDomImport(moduleCode: string, usedForeignDom: boolean, flags: Flags): string {
+  if (!usedForeignDom || flags.EMBER_NATIVE !== true) return moduleCode;
+  return `import ${JSON.stringify(FOREIGN_DOM_IMPORT)};\n${moduleCode}`;
 }
 
 /**
@@ -243,6 +255,8 @@ interface ProcessedTemplate {
   usedItemRefs: boolean;
   /** Ground truth from the compiler: a call of the host's `$_mount` (CompileResult.usedMount). */
   usedMount: boolean;
+  /** Ground truth from the compiler: foreign content (CompileResult.usedForeignDom). */
+  usedForeignDom: boolean;
   /** Ground truth from the compiler: the host's keyword helpers it calls (CompileResult.usedKeywords). */
   usedKeywords: readonly string[];
   /** Ground truth from the compiler: the host features it needs (CompileResult.usedHostFeatures). */
@@ -533,6 +547,7 @@ function processTransformedFiles(
       usedRecycle: result.usedRecycle,
       usedItemRefs: result.usedItemRefs,
       usedMount: result.usedMount,
+      usedForeignDom: result.usedForeignDom,
       usedKeywords: result.usedKeywords,
       usedHostFeatures: result.usedHostFeatures,
       usedArgsAlias: result.usedArgsAlias,
@@ -612,6 +627,7 @@ function processTransformedFiles(
   const anyRecycle = processedTemplates.some((template) => template.usedRecycle);
   const anyItemRefs = processedTemplates.some((template) => template.usedItemRefs);
   const anyMount = processedTemplates.some((template) => template.usedMount);
+  const anyForeignDom = processedTemplates.some((template) => template.usedForeignDom);
   const keywords = [
     ...new Set(processedTemplates.flatMap((template) => template.usedKeywords)),
   ].sort();
@@ -620,20 +636,24 @@ function processTransformedFiles(
 
   // Build final code by replacing $placeholder markers
   let src = withNativeImport(
-    withHostFeatureImports(
-      withKeywordImport(
-        withMountImport(
-          withItemRefsImport(withRecycleImport(txt ?? '', anyRecycle), anyItemRefs),
-          anyMount,
-          mountRuntime,
+    withForeignDomImport(
+      withHostFeatureImports(
+        withKeywordImport(
+          withMountImport(
+            withItemRefsImport(withRecycleImport(txt ?? '', anyRecycle), anyItemRefs),
+            anyMount,
+            mountRuntime,
+            fileName,
+          ),
+          keywords,
+          keywordRuntime,
           fileName,
         ),
-        keywords,
-        keywordRuntime,
-        fileName,
+        hostFeatures,
+        hostFeatureRuntimes,
       ),
-      hostFeatures,
-      hostFeatureRuntimes,
+      anyForeignDom,
+      globalFlags,
     ),
     globalFlags,
   );

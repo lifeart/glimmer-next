@@ -683,6 +683,18 @@ export interface CompileResult {
    */
   readonly usedMount: boolean;
   /**
+   * Ground truth: `true` when this template has foreign content: an element
+   * of the SVG or MathML namespace (an `<svg>`, a `<math>` and what they
+   * contain), or an element outside them that exists in SVG or MathML only
+   * (`<circle>`, `<foreignObject>`, `<mrow>`, …), which renders as the child
+   * of an SVG or MathML element outside the template. An element that is an
+   * HTML element too (`<a>`, `<title>`, `<script>`, `<style>`) is none.
+   * With EMBER_NATIVE the module assembler imports the SVG and MathML dom
+   * api for an element outside a template, '@lifeart/gxt/foreign-dom', into
+   * the modules that have such a template.
+   */
+  readonly usedForeignDom: boolean;
+  /**
    * Ground truth: the host's keyword helpers this template calls
    * (EMBER_KEYWORDS: `$_mut`, `$_set`, `$_mutGet`, `$_setGet`, `$_readonly`,
    * `$_unbound`), in this order; empty without the flag.

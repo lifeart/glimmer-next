@@ -1,7 +1,7 @@
 import { $_GET_ARGS, Root } from '@/core/dom';
 import { hbs } from '@/core/template';
 import { getContext, provideContext, RENDERING_CONTEXT, ROOT_CONTEXT, API_FACTORY_CONTEXT } from './context';
-import { ForeignBrowserDOMApi } from './foreign-api';
+import { ForeignBrowserDOMApi, foreignDomApiFor } from './foreign-api';
 import { HTMLBrowserDOMApi } from './dom-api';
 import { NS_SVG, NS_MATHML } from './namespaces';
 import type { ApiFactoryWrapper } from './ssr/rehydration';
@@ -21,13 +21,29 @@ export function defaultDomApi(document: Document): HTMLBrowserDOMApi {
   return api;
 }
 
-// The SVG and MathML elements whose content the HTML parser creates by the
-// HTML rules (the parser lowercases tag names: `<foreignobject>` is one too).
-// https://html.spec.whatwg.org/multipage/parsing.html#html-integration-point
-const SVG_HTML_CONTENT = /^(foreignobject|desc|title)$/;
-// https://html.spec.whatwg.org/multipage/parsing.html#mathml-text-integration-point
-const MATHML_HTML_CONTENT = /^(mi|mo|mn|ms|mtext)$/;
-const HTML_ENCODING = /^(text\/html|application\/xhtml\+xml)$/i;
+/**
+ * What answers with the dom api of foreign content for a parent element
+ * (`foreignDomApiFor`, foreign-api.ts).
+ */
+export type ForeignDomApiFor = (
+  parent: Node,
+  document: Document,
+  current?: unknown,
+) => object | undefined;
+
+// The Ember native runtime's `foreignDomApiFor`: there since a module that
+// needs it was evaluated (`@lifeart/gxt/foreign-dom`), so a build with no such
+// module does not carry the SVG and MathML dom api.
+let registeredForeignDomApi: ForeignDomApiFor | undefined;
+
+/**
+ * Makes `domApiFor` of the Ember native runtime answer with the SVG or MathML
+ * dom api for a parent of that namespace. `@lifeart/gxt/foreign-dom` calls it
+ * with `foreignDomApiFor` when it is evaluated.
+ */
+export function registerForeignDomApi(api: ForeignDomApiFor | undefined): void {
+  registeredForeignDomApi = api;
+}
 
 /**
  * The dom api for what renders as a child of `parent`, an element outside the
@@ -39,28 +55,24 @@ const HTML_ENCODING = /^(text\/html|application\/xhtml\+xml)$/i;
  * integration point (`<foreignObject>`, `<mi>`, …).
  * https://html.spec.whatwg.org/multipage/parsing.html#tree-construction-dispatcher
  *
+ * Under the Ember native runtime a parent is foreign content only when the
+ * foreign dom api was registered (`registerForeignDomApi`): a compiled module
+ * imports `@lifeart/gxt/foreign-dom` when one of its templates has an SVG or
+ * MathML element, and the runtime compiler imports it. In a build where no
+ * module did, every parent gives the HTML api, also an `<svg>` or a `<math>`.
+ *
  * `current` is returned when it is that api already; the HTML api is the
  * document's default one otherwise.
  */
 export function domApiFor(parent: Node, document: Document, current?: unknown): DOMApi {
-  const { namespaceURI, localName } = parent as Element;
-  const name = localName ? localName.toLowerCase() : '';
-  const foreign =
-    namespaceURI === NS_SVG
-      ? !SVG_HTML_CONTENT.test(name)
-      : namespaceURI === NS_MATHML &&
-        !MATHML_HTML_CONTENT.test(name) &&
-        !(
-          name === 'annotation-xml' &&
-          HTML_ENCODING.test((parent as Element).getAttribute('encoding') || '')
-        );
-  const api: unknown = foreign
-    ? current instanceof ForeignBrowserDOMApi && current.ns === namespaceURI
-      ? current
-      : new ForeignBrowserDOMApi(document, namespaceURI!)
-    : current instanceof HTMLBrowserDOMApi
-      ? current
-      : defaultDomApi(document);
+  const foreignFor = EMBER_NATIVE ? registeredForeignDomApi : foreignDomApiFor;
+  const foreign = foreignFor === undefined ? undefined : foreignFor(parent, document, current);
+  const api: unknown =
+    foreign !== undefined
+      ? foreign
+      : current instanceof HTMLBrowserDOMApi
+        ? current
+        : defaultDomApi(document);
   return api as DOMApi;
 }
 

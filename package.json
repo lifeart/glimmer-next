@@ -55,6 +55,7 @@
   ],
   "sideEffects": [
     "./dist/gxt.ember-inspector.es.js",
+    "./dist/gxt.foreign-dom.es.js",
     "./src/**",
     "./plugins/**",
     "**/*.css"
@@ -97,6 +98,10 @@
     "./item-references": {
       "import": "./dist/gxt.item-references.es.js",
       "types": "./dist/item-references.d.ts"
+    },
+    "./foreign-dom": {
+      "import": "./dist/gxt.foreign-dom.es.js",
+      "types": "./dist/foreign-dom.d.ts"
     },
     "./runtime-scope": {
       "import": "./dist/gxt.runtime-scope.es.js",
