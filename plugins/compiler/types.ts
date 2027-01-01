@@ -101,7 +101,9 @@ export interface CompilerFlags {
    * control-flow serializer reads the `insertBefore=` hash and emits the render
    * mode as a 4th `$_inElement(target, roots, ctx, MODE)` argument (CLEAR by
    * default, APPEND for `insertBefore=null`, dev-assert for a non-null literal).
-   * Off (default) emits the historic 3-arg call. See plugins/flags.ts.
+   * Off (default) emits the historic 3-arg call. The block's body is then also
+   * placed as the first elements of a template are (the namespace of its
+   * elements is the destination's). See plugins/flags.ts.
    */
   readonly EMBER_IN_ELEMENT?: boolean;
   /**
