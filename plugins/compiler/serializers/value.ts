@@ -1492,17 +1492,25 @@ function buildMaybeHelper(
     return B.call(SYMBOLS.MAYBE_HELPER, nativeArgs, sourceRange);
   }
 
+  // Ember compat: the call of a known binding passes its call site, as the
+  // native shape does: the enclosing render context and the per-template site
+  // index. The two name one call-site instance, so the host can keep a helper
+  // instance per call site and block instance, and destroy it with the block,
+  // as Glimmer does. (A binding's value says nothing about where it is
+  // called.) The call of a name is unchanged: it passes its context, in which
+  // the host resolves the name. Standalone gxt's call is unchanged too.
+  const emberSite = resolvedRef !== undefined && ctx.flags.WITH_EMBER_INTEGRATION === true;
+
   if (labels !== null) {
     // One shape for known and unknown helpers: `(ref, [args], {named}, ctx,
-    // undefined, labels)`. A known binding passes no context, as without
-    // labels; the host reads the hash from the 3rd argument when there are 4
-    // or more.
+    // site, labels)`, the site `undefined` for a name. The host reads the hash
+    // from the 3rd argument when there are 4 or more.
     return B.call(SYMBOLS.MAYBE_HELPER, [
       helperRef,
       B.array(posArgs),
       namedProps.length > 0 ? B.object(namedProps) : B.emptyObject(),
-      resolvedRef ? B.undef() : B.id(ctxName),
-      B.undef(),
+      B.id(ctxName),
+      emberSite ? B.num(ctx.helperSiteCounter++) : B.undef(),
       labels,
     ], sourceRange);
   }
@@ -1510,11 +1518,9 @@ function buildMaybeHelper(
   if (resolvedRef) {
     // Known binding - pass hash with named args
     const namedObj = namedProps.length > 0 ? B.object(namedProps) : B.emptyObject();
-    return B.call(SYMBOLS.MAYBE_HELPER, [
-      helperRef,
-      B.array(posArgs),
-      namedObj,
-    ], sourceRange);
+    const knownArgs: JSExpression[] = [helperRef, B.array(posArgs), namedObj];
+    if (emberSite) knownArgs.push(B.id(ctxName), B.num(ctx.helperSiteCounter++));
+    return B.call(SYMBOLS.MAYBE_HELPER, knownArgs, sourceRange);
   }
 
   // Unknown binding - always pass context for scope resolution

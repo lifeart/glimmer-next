@@ -102,7 +102,7 @@ describe('binding names that are not JS identifiers: compiler', () => {
 
   test('a plain identifier binding is emitted as before', () => {
     const { source: code } = source('{{foo bar}}{{this.x-y}}', ['foo', 'bar']);
-    expect(code).toContain('$_maybeHelper(foo, [$_argThunk(() => bar)], {})');
+    expect(code).toContain('$_maybeHelper(foo, [$_argThunk(() => bar)], {}, this, 0)');
     expect(code).toContain('this["x-y"]');
   });
 

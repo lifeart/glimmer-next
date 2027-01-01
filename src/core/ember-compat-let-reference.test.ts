@@ -35,7 +35,7 @@ describe('Ember compat: a {{#let}} helper value is a cached reference (compiler)
 
   test('compat: helper calls become `$__ref`, paths and literals do not', () => {
     const out = code(tpl, COMPAT_FLAGS, ['h']);
-    expect(out).toContain('let x = $__ref(() => $_maybeHelper(h, [], {}));');
+    expect(out).toContain('let x = $__ref(() => $_maybeHelper(h, [], {}, this, 0));');
     expect(out).toContain('let l = "lit";');
     expect(out).toContain('let y = () => this.y;');
     expect(out).toContain('let c = $__ref(() => $_maybeHelper("concat"');
