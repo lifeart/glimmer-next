@@ -279,6 +279,50 @@ describe('Ember native runtime', () => {
       expect(p().innerHTML).toBe('[x,y]');
     });
 
+    test('an array that holds a function or an object is text too, and follows the value', async () => {
+      const fn = () => {
+        /* no op */
+      };
+      const self = { v: ['foo', 'bar', fn] as unknown };
+      render(withSelf(compileNative('<p>[{{this.v}}]</p>'), self));
+      const p = () => fixture.container.querySelector('p')!;
+      expect(p().textContent).toBe(`[${String(['foo', 'bar', fn])}]`);
+      await set(self, 'v', ['bar', 'bar', fn]);
+      expect(p().textContent).toBe(`[${String(['bar', 'bar', fn])}]`);
+      await set(self, 'v', [{ a: 1 }, 'x', [fn]]);
+      expect(p().textContent).toBe(`[[object Object],x,${String(fn)}]`);
+      await set(self, 'v', ['y']);
+      expect(p().textContent).toBe('[y]');
+    });
+
+    test('a getter that returns an array with a function is read again when what it read changes', async () => {
+      const fn = () => 'never called';
+      let reads = 0;
+      const self = {
+        first: 'foo',
+        get value() {
+          reads++;
+          return [this.first, 'bar'].concat(fn as never);
+        },
+      };
+      render(withSelf(compileNative('<p>{{this.value}}</p>'), self));
+      const p = () => fixture.container.querySelector('p')!;
+      expect(p().textContent).toBe(String(['foo', 'bar', fn]));
+      expect(reads).toBe(1);
+      self.first = 'baz';
+      dirtyCell(tagFor(self, 'value'));
+      await syncDom();
+      expect(p().textContent).toBe(String(['baz', 'bar', fn]));
+      expect(reads).toBe(2);
+    });
+
+    test('a constant array with an object or a function is text too', () => {
+      const fn = () => 1;
+      const mixed = ['foo', { a: 1 }, fn];
+      render(compileNative('<p>{{mixed}}</p>', { mixed }));
+      expect(fixture.container.querySelector('p')!.textContent).toBe(String(mixed));
+    });
+
     test('a constant array of primitives is text too (a block param, a value of the scope)', () => {
       const pair = ['foo', 123];
       render(compileNative('<p>{{pair}}</p>', { pair }));

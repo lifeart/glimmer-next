@@ -6,8 +6,7 @@ import { HTMLRehydrationBrowserDOMApi } from '@/core/ssr/rehydration-dom-api';
 import { SVGRehydrationBrowserDOMApi } from '@/core/ssr/svg-rehydration-dom-api';
 import { MathMLRehydrationBrowserDOMApi } from '@/core/ssr/mathml-rehydration-dom-api';
 import { HTMLBrowserDOMApi, type DOMApi } from '@/core/dom-api';
-import { SVGBrowserDOMApi } from '@/core/svg-api';
-import { MathMLBrowserDOMApi } from '@/core/math-api';
+import { ForeignBrowserDOMApi } from '@/core/foreign-api';
 import { cleanupFastContext, provideContext, RENDERING_CONTEXT, API_FACTORY_CONTEXT } from '../context';
 import { NS_SVG, NS_MATHML } from '@/core/namespaces';
 import { isRehydrationScheduled, setRehydrationScheduled } from './rehydration-state';
@@ -211,10 +210,10 @@ export function withRehydration(
     // Note: Must use getOwnPropertyNames since class methods are non-enumerable
     for (const { api: rehydrationApi, namespace } of createdApis) {
       let targetPrototype: object;
-      if (namespace === NS_SVG) {
-        targetPrototype = SVGBrowserDOMApi.prototype;
-      } else if (namespace === NS_MATHML) {
-        targetPrototype = MathMLBrowserDOMApi.prototype;
+      if (namespace === NS_SVG || namespace === NS_MATHML) {
+        // One class for both namespaces: its methods read the namespace.
+        targetPrototype = ForeignBrowserDOMApi.prototype;
+        (rehydrationApi as unknown as { ns: string }).ns = namespace;
       } else {
         targetPrototype = HTMLBrowserDOMApi.prototype;
       }

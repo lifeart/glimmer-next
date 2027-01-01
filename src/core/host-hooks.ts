@@ -5,9 +5,8 @@
  * historically extended the runtime through optional `globalThis.__gxt*`
  * slots — mutable cross-realm state that masks dual-module-copy bugs and is
  * invisible to bundlers. The hooks live here as module-local slots behind an
- * explicit registration API instead. Every runtime call site reads the hook
- * slot FIRST and falls back to the historical global, so hosts running the
- * legacy wiring keep working unchanged.
+ * explicit registration API instead. The runtime reads the hook slots only:
+ * the `globalThis.__gxt*` slots they replace are not read.
  *
  * Register once at host module init:
  *

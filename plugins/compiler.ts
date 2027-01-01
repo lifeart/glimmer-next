@@ -1,11 +1,23 @@
 import { type Plugin, type Rollup } from 'vite';
 import { Preprocessor } from 'content-tag';
-import { transform, type DecoratorRuntime, type KeywordRuntime, type MountRuntime } from './test';
+import {
+  transform,
+  type DecoratorRuntime,
+  type HostFeatureRuntime,
+  type KeywordRuntime,
+  type MountRuntime,
+} from './test';
 import { type Flags, defaultFlags } from './flags.ts';
 import { HMR, fixExportsForHMR, shouldHotReloadFile } from './hmr.ts';
 
 import { stripGXTDebug as stripGXTDebugPlugin } from './babel.ts';
-export type { TransformResult, DecoratorRuntime, KeywordRuntime, MountRuntime } from './test';
+export type {
+  TransformResult,
+  DecoratorRuntime,
+  HostFeatureRuntime,
+  KeywordRuntime,
+  MountRuntime,
+} from './test';
 
 /**
  * Babel plugin that strips gxt debug-only code. Re-exported with a plain
@@ -95,6 +107,24 @@ type Options = {
    */
   keywordRuntime?: KeywordRuntime;
   /**
+   * Host modules that implement a feature the gxt runtime asks its host for
+   * through a host hook, each `{ import: '<module>' }`. A compiled module
+   * imports the module for its side effect when one of its templates uses the
+   * feature, and no other module does, so a build that never uses a feature
+   * does not carry the host's implementation of it. The module registers the
+   * hook when it is evaluated (`registerHostHooks`). Without an option nothing
+   * is imported for that feature: the host registers the hook itself.
+   *   - `byNameRuntime`: resolution by name (`resolveComponentOrHelper`,
+   *     `looseBuiltins` and what the host's managers resolve a name with),
+   *     for a `strictMode: false` template under EMBER_LOOSE_COMPONENTS;
+   *   - `eachInRuntime`: the entries of an `{{#each-in}}` source
+   *     (`eachInEntries`, EMBER_NATIVE);
+   *   - `debuggerRuntime`: the `{{debugger}}` statement (`debugger`).
+   */
+  byNameRuntime?: HostFeatureRuntime;
+  eachInRuntime?: HostFeatureRuntime;
+  debuggerRuntime?: HostFeatureRuntime;
+  /**
    * G10: compile Ember `precompileTemplate(…)` call sites (`precompileTemplate`
    * imported from `@ember/template-compilation`, a static template string and
    * static options) at build time, under this plugin's flags: the template
@@ -129,6 +159,9 @@ export function compiler(mode: string, options: Options = {}): Plugin {
     ...(options.decoratorRuntime === undefined ? {} : { decoratorRuntime: options.decoratorRuntime }),
     ...(options.mountRuntime === undefined ? {} : { mountRuntime: options.mountRuntime }),
     ...(options.keywordRuntime === undefined ? {} : { keywordRuntime: options.keywordRuntime }),
+    ...(options.byNameRuntime === undefined ? {} : { byNameRuntime: options.byNameRuntime }),
+    ...(options.eachInRuntime === undefined ? {} : { eachInRuntime: options.eachInRuntime }),
+    ...(options.debuggerRuntime === undefined ? {} : { debuggerRuntime: options.debuggerRuntime }),
   };
   return {
     enforce: 'pre',

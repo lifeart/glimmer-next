@@ -42,7 +42,28 @@ export function context(
   };
 }
 
+// The fast path: the dom api of EVERY live render context, or null when they
+// do not all have the same one (`initDOM` then resolves each context's own:
+// its cached property, else the nearest provider above it).
 let fastRenderingContext: unknown = null;
+// What decides it — the live render contexts that provide a dom api:
+//   - `roots`: the api of each live Root, with the number of roots that
+//     provide it (roots of one document share the default api);
+//   - `scoped`: how many other contexts provide one (a namespace provider,
+//     a nested renderer), each for the contexts below it only.
+// The fast path is on while every root provides the same api and no other
+// context provides one. A page with several roots keeps it; it is off while
+// an `<svg>` is rendered, and on again once that is destroyed.
+interface LiveRenderingContexts {
+  roots: Map<unknown, number>;
+  scoped: number;
+}
+let live: LiveRenderingContexts = { roots: new Map(), scoped: 0 };
+
+function updateFastRenderingContext(): void {
+  fastRenderingContext =
+    live.scoped === 0 && live.roots.size === 1 ? live.roots.keys().next().value : null;
+}
 // `rootRenderingContext` mirrors the most-recent root-level (document-having)
 // rendering context. Unlike `fastRenderingContext`, it survives nested
 // non-Root `provideContext` calls (e.g. CanvasRenderer / TresCanvas / PdfViewer
@@ -237,17 +258,37 @@ export function getContext<T>(
   return null;
 }
 
+/**
+ * Forget every render context that provides a dom api: the fast path is off
+ * until a root provides one again. For a caller that drops its render trees
+ * without destroying them (tests, a benchmark run).
+ */
 export function cleanupFastContext(): void {
   fastRenderingContext = null;
   rootRenderingContext = null;
+  // A context counted before is no longer counted: its destructor adjusts the
+  // record it was counted in, not this one.
+  live = { roots: new Map(), scoped: 0 };
 }
 
-export function snapshotRenderingContext(): { fast: unknown; root: unknown } {
-  return { fast: fastRenderingContext, root: rootRenderingContext };
+/**
+ * The rendering-context state of the module: the fast path, the root
+ * fallback, and the record of the live contexts that decides the fast path
+ * (absent: none are counted).
+ */
+export interface RenderingContextSnapshot {
+  fast: unknown;
+  root: unknown;
+  live?: LiveRenderingContexts;
 }
-export function restoreRenderingContext(s: { fast: unknown; root: unknown }): void {
+
+export function snapshotRenderingContext(): RenderingContextSnapshot {
+  return { fast: fastRenderingContext, root: rootRenderingContext, live };
+}
+export function restoreRenderingContext(s: RenderingContextSnapshot): void {
   fastRenderingContext = s.fast;
   rootRenderingContext = s.root;
+  live = s.live ?? { roots: new Map(), scoped: 0 };
 }
 
 export function provideContext<T>(
@@ -256,26 +297,36 @@ export function provideContext<T>(
   value: T,
 ): void {
   if (key === RENDERING_CONTEXT) {
+    // If value is a function, evaluate it (lazy provider pattern)
+    const api = (isFn(value) ? value() : value) as DOMApi;
+    // Count the context among the live ones that provide a dom api, until it
+    // is destroyed (see `live`).
+    const counted = live;
     if ('document' in ctx) {
-      fastRenderingContext = value;
-      // Mirror the resolved api into the root fallback so a later nested
-      // provideContext (which sets fastRenderingContext = null) doesn't
-      // erase the only reference to the document-bound api.
-      rootRenderingContext = isFn(value) ? (value as () => unknown)() : value;
+      counted.roots.set(api, (counted.roots.get(api) ?? 0) + 1);
+      // Mirror the resolved api into the root fallback: what `getContext`
+      // answers for a context whose walk to its root fails.
+      rootRenderingContext = api;
       registerDestructor(ctx, () => {
-        fastRenderingContext = null;
+        const count = counted.roots.get(api)!;
+        if (count === 1) counted.roots.delete(api);
+        else counted.roots.set(api, count - 1);
+        if (counted === live) updateFastRenderingContext();
         // Keep the rootRenderingContext as-is on per-Root teardown; it gets
         // overwritten on the next root provide, and a transient null there
         // would re-introduce the original crash for renderers mounted in
         // the destruction window.
       });
     } else {
-      // if we trying to set more than one contexts, we resetting fast path
-      fastRenderingContext = null;
+      counted.scoped++;
+      registerDestructor(ctx, () => {
+        counted.scoped--;
+        if (counted === live) updateFastRenderingContext();
+      });
     }
+    updateFastRenderingContext();
     // Update cached rendering context property to ensure initDOM returns the new value
-    // If value is a function, evaluate it (lazy provider pattern)
-    ctx[RENDERING_CONTEXT_PROPERTY] = (isFn(value) ? value() : value) as DOMApi;
+    ctx[RENDERING_CONTEXT_PROPERTY] = api;
   }
   if (!CONTEXTS.has(ctx)) {
     if (import.meta.env.DEV) {

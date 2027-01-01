@@ -81,7 +81,7 @@ import { ADDED_TO_TREE_FLAG } from './types';
 import { isRehydrationScheduled } from './ssr/rehydration-state';
 import { createHotReload } from './hmr';
 import { CONSTANTS } from '../../plugins/symbols';
-import { initDOM, provideContext, RENDERING_CONTEXT, cleanupFastContext } from './context';
+import { initDOM, provideContext, RENDERING_CONTEXT } from './context';
 import {
   CONTENT_COMPONENT,
   CONTENT_HELPER,
@@ -95,7 +95,7 @@ import {
   takeInitialContent,
   type ContentKind,
 } from './native-content';
-import { SVGProvider, HTMLProvider, MathMLProvider } from './provider';
+import { SVGProvider, HTMLProvider, MathMLProvider, domApiFor } from './provider';
 import { NS_HTML } from './namespaces';
 import { IfCondition, type IfFunction } from './control-flow/if';
 
@@ -1631,6 +1631,15 @@ export function $_inElement(
           [IN_ELEMENT_DESTINATION]: appendRef,
         };
         addToTree(host, scope);
+        // The block's elements are children of the destination and take its
+        // namespace, as Glimmer's take the one of the element they are
+        // appended to: SVG in an `<svg>`, MathML in a `<math>`, HTML in an
+        // HTML element, wherever the in-element is written. The scope
+        // provides that dom api when the in-element is written under another.
+        const destinationApi = domApiFor(appendRef, appendRef.ownerDocument, api);
+        if (destinationApi !== api) {
+          provideContext(scope, RENDERING_CONTEXT, destinationApi);
+        }
         // The scope is the active render scope while the block renders, as a
         // slot is for its block (`createSlot`): the control flow at the top of
         // the block (`{{#if}}` / `{{#each}}`) takes it as its tree parent. It
@@ -2651,10 +2660,7 @@ function ifCond(
   {
     const cond = instance.condition as { isConst?: boolean };
     if (cond && cond.isConst !== true) {
-      const _reg =
-        HOST_HOOKS.registerListMarker ??
-        (globalThis as { __gxtRegisterListMarker?: (m: Comment) => void })
-          .__gxtRegisterListMarker;
+      const _reg = HOST_HOOKS.registerListMarker;
       if (_reg) {
         _reg(placeholder);
       }
@@ -3960,15 +3966,17 @@ export function renderComponent(
       throw new Error(`Trying to render undefined`);
     }
   }
-  cleanupFastContext();
   const targetElement = targetFor(target);
 
-  if (!initDOM(appRoot)) {
-    // setting default dom api
+  // A root that was given no dom api of its own gets the default one, which
+  // creates elements in the namespace of the target: SVG in an `<svg>`, MathML
+  // in a `<math>`, else HTML. (Its own: `initDOM` would answer with the api of
+  // the other live roots.)
+  if (!appRoot[RENDERING_CONTEXT_PROPERTY]) {
     provideContext(
       appRoot,
       RENDERING_CONTEXT,
-      new HTMLBrowserDOMApi((appRoot as Root).document),
+      domApiFor(targetElement, (appRoot as Root).document),
     );
   }
 

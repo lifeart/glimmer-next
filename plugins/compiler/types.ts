@@ -683,6 +683,18 @@ export interface CompileResult {
    */
   readonly usedMount: boolean;
   /**
+   * Ground truth: `true` when this template has foreign content: an element
+   * of the SVG or MathML namespace (an `<svg>`, a `<math>` and what they
+   * contain), or an element outside them that exists in SVG or MathML only
+   * (`<circle>`, `<foreignObject>`, `<mrow>`, …), which renders as the child
+   * of an SVG or MathML element outside the template. An element that is an
+   * HTML element too (`<a>`, `<title>`, `<script>`, `<style>`) is none.
+   * With EMBER_NATIVE the module assembler imports the SVG and MathML dom
+   * api for an element outside a template, '@lifeart/gxt/foreign-dom', into
+   * the modules that have such a template.
+   */
+  readonly usedForeignDom: boolean;
+  /**
    * Ground truth: the host's keyword helpers this template calls
    * (EMBER_KEYWORDS: `$_mut`, `$_set`, `$_mutGet`, `$_setGet`, `$_readonly`,
    * `$_unbound`), in this order; empty without the flag.
@@ -690,6 +702,21 @@ export interface CompileResult {
    * host's keyword module, a runtime host binds them itself.
    */
   readonly usedKeywords: readonly string[];
+  /**
+   * Ground truth: the host features this template needs when it renders, each
+   * of which the gxt runtime asks its host for through a host hook:
+   *   - `byName`: names resolved by the host (EMBER_LOOSE_COMPONENTS and a
+   *     `strictMode: false` template: a free component, helper or modifier
+   *     name, a `component` / `helper` / `modifier` keyword given a string);
+   *   - `eachIn`: the entries of an `{{#each-in}}` source (`$__eachIn`,
+   *     EMBER_NATIVE);
+   *   - `debugger`: the `{{debugger}}` statement.
+   * In this order. A host that implements one in a module of its own names
+   * the module to the module assembler (`byNameRuntime`, `eachInRuntime`,
+   * `debuggerRuntime`), which imports it into the modules that need it; a
+   * runtime host reads `TemplateSource.hostFeatures`.
+   */
+  readonly usedHostFeatures: readonly HostFeature[];
   /**
    * Ground-truth preamble flags (see CompilerContext): `true` when the
    * compiled output actually references the corresponding wrapper-injected
@@ -952,6 +979,12 @@ export interface CompileOptions {
 // ============================================================================
 // Namespace Types
 // ============================================================================
+
+/**
+ * A feature of a template that the gxt runtime asks its host for
+ * (CompileResult.usedHostFeatures).
+ */
+export type HostFeature = 'byName' | 'eachIn' | 'debugger';
 
 /**
  * XML namespaces for elements.

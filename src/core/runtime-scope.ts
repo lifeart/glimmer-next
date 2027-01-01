@@ -71,6 +71,11 @@ import {
 } from './item-references';
 import { syncDom } from './runtime';
 import { ensureReactiveCollectionsPatched } from './reactive-collections';
+// The SVG and MathML dom api of the Ember native runtime for an element
+// outside a template: `setupGlobalScope` registers it, as an AOT module does
+// by importing `@lifeart/gxt/foreign-dom`.
+import { foreignDomApiFor } from './foreign-api';
+import { registerForeignDomApi } from './provider';
 
 // Import helper functions
 import {
@@ -188,6 +193,10 @@ export function setupGlobalScope(): void {
   // A list keyed by position (`key="@index"`) or an `{{#each-in}}` follows the
   // item now at a kept row (`@lifeart/gxt/item-references`).
   registerItemReferenceRuntime();
+
+  // What renders into an SVG or MathML element outside its template is
+  // created by that dom api (`@lifeart/gxt/foreign-dom`).
+  registerForeignDomApi(foreignDomApiFor);
 
   // Mark that global scope is set up
   g.__GXT_RUNTIME_INITIALIZED__ = true;

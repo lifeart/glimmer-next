@@ -1,4 +1,6 @@
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
 import {
   TREE,
@@ -7,8 +9,12 @@ import {
   COMPONENT_ID_PROPERTY,
   RENDERED_NODES_PROPERTY,
   $args,
+  addToTree,
   type ComponentLike,
 } from '../shared';
+import { Component } from '../component';
+import { cell } from '../reactive';
+import { createDOMFixture } from '../__test-utils__';
 import {
   captureRenderTree,
   componentToRenderTree,
@@ -326,13 +332,12 @@ describe('captureRenderTree — Ember-shaped render tree from GXT TREE', () => {
         renderedNodes: [],
       });
 
-      // A minimal real IfCondition instance (so `instanceof IfCondition`
-      // triggers the prevComponent leaf-fallback) without invoking the heavy
-      // constructor.
-      const ifComp = Object.create(IfCondition.prototype) as Record<
-        string | symbol,
-        unknown
-      >;
+      // What the capture tells an `{{#if}}` block by (the block-wrapper brand
+      // and the branch it holds), so that the prevComponent leaf-fallback
+      // engages, without invoking the heavy constructor.
+      const ifComp: Record<string | symbol, unknown> = {
+        [Symbol.for('gxt-block-wrapper')]: true,
+      };
       ifComp[COMPONENT_ID_PROPERTY] = 3;
       ifComp[RENDERED_NODES_PROPERTY] = [];
       ifComp.debugName = 'IfCondition-backedge';
@@ -356,6 +361,76 @@ describe('captureRenderTree — Ember-shaped render tree from GXT TREE', () => {
       expect(ifNode.name).toBe('if');
       // The prevComponent back-edge to the ancestor is NOT re-descended.
       expect(ifNode.children).toEqual([]);
+    });
+
+    test('an {{#if}} with no tree children reports the branch it holds as its children', () => {
+      // A real IfCondition, so that the test holds for what the class sets.
+      const fixture = createDOMFixture();
+      try {
+        const parent = new Component({});
+        parent[RENDERED_NODES_PROPERTY] = [];
+        addToTree(fixture.root, parent);
+        const placeholder = fixture.api.comment('if');
+        const target = fixture.api.fragment();
+        fixture.api.insert(target, placeholder);
+        const block = new IfCondition(
+          parent as unknown as Component<any>,
+          cell(true),
+          target as unknown as DocumentFragment,
+          placeholder,
+          () => null,
+          () => null,
+        );
+        const id = block[COMPONENT_ID_PROPERTY];
+        const first = makeComponent(101, { debugName: 'First' });
+        const second = makeComponent(102, { debugName: 'Second' });
+        const ifNode = () =>
+          captureRenderTree([parent as unknown as ComponentLike])[0]!.children.find(
+            (node) => node.name === 'if',
+          )!;
+
+        CHILD.set(id, new Set());
+        block.prevComponent = first as never;
+        expect(ifNode().children.map((node) => node.name)).toEqual(['First']);
+
+        block.prevComponent = [first, second] as never;
+        expect(ifNode().children.map((node) => node.name)).toEqual(['First', 'Second']);
+
+        // A branch that is a tree child is listed once, from the tree.
+        TREE.set(101, first);
+        CHILD.set(id, new Set([101]));
+        block.prevComponent = first as never;
+        expect(ifNode().children.map((node) => node.name)).toEqual(['First']);
+      } finally {
+        fixture.cleanup();
+      }
+    });
+
+    test('a component that only has a `prevComponent` property is not an {{#if}} block', () => {
+      const leaf = makeComponent(5, { debugName: 'Leaf' });
+      const user = makeComponent(4, { debugName: 'UserComponent' }) as unknown as Record<
+        string,
+        unknown
+      >;
+      user.prevComponent = leaf;
+      TREE.set(4, user as unknown as ComponentLike);
+      CHILD.set(4, new Set());
+      PARENT.set(4, null as unknown as number);
+
+      const [node] = captureRenderTree();
+      expect(node!.name).toBe('UserComponent');
+      expect(node!.children).toEqual([]);
+    });
+
+    test('the capture does not import the {{#if}} runtime', () => {
+      // An app that captures its render tree and has no `{{#if}}` must not
+      // carry control-flow/if.ts: only its type may be imported here.
+      const source = readFileSync(
+        fileURLToPath(new URL('./capture-render-tree.ts', import.meta.url)),
+        'utf8',
+      );
+      const imports = source.match(/^import (?!type )[^;]*from '[^']*control-flow\/[^']*';/gm);
+      expect(imports).toBeNull();
     });
 
     test('legitimate deep nested tree still captures fully (child counts unchanged)', () => {

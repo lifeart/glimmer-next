@@ -420,6 +420,41 @@ const BREAKOUT_TAGS = new Set([
   'tt', 'u', 'ul', 'var',
 ]);
 
+// The elements that exist in SVG only and in MathML only, as a template
+// spells them. Outside an `<svg>` or a `<math>` of its template such an
+// element is the child of an SVG or MathML element outside the template
+// (CompileResult.usedForeignDom). The elements that HTML has too are not
+// here: `<a>`, `<script>`, `<style>`, `<title>`, `<font>`.
+// https://svgwg.org/svg2-draft/eltindex.html
+// https://www.w3.org/TR/SVG11/eltindex.html
+const SVG_ONLY_TAGS = new Set([
+  'altGlyph', 'altGlyphDef', 'altGlyphItem', 'animate', 'animateColor',
+  'animateMotion', 'animateTransform', 'circle', 'clipPath', 'color-profile',
+  'cursor', 'defs', 'desc', 'discard', 'ellipse', 'feBlend', 'feColorMatrix',
+  'feComponentTransfer', 'feComposite', 'feConvolveMatrix',
+  'feDiffuseLighting', 'feDisplacementMap', 'feDistantLight', 'feDropShadow',
+  'feFlood', 'feFuncA', 'feFuncB', 'feFuncG', 'feFuncR', 'feGaussianBlur',
+  'feImage', 'feMerge', 'feMergeNode', 'feMorphology', 'feOffset',
+  'fePointLight', 'feSpecularLighting', 'feSpotLight', 'feTile',
+  'feTurbulence', 'filter', 'font-face', 'font-face-format', 'font-face-name',
+  'font-face-src', 'font-face-uri', 'foreignObject', 'g', 'glyph', 'glyphRef',
+  'hkern', 'image', 'line', 'linearGradient', 'marker', 'mask', 'metadata',
+  'missing-glyph', 'mpath', 'path', 'pattern', 'polygon', 'polyline',
+  'radialGradient', 'rect', 'set', 'stop', 'svg', 'switch', 'symbol', 'text',
+  'textPath', 'tref', 'tspan', 'use', 'view', 'vkern',
+]);
+// https://www.w3.org/TR/mathml-core/#mathml-elements-and-attributes
+// https://www.w3.org/TR/MathML3/chapter3.html
+const MATHML_ONLY_TAGS = new Set([
+  'annotation', 'annotation-xml', 'maction', 'maligngroup', 'malignmark',
+  'math', 'menclose', 'merror', 'mfenced', 'mfrac', 'mglyph', 'mi',
+  'mlabeledtr', 'mlongdiv', 'mmultiscripts', 'mn', 'mo', 'mover', 'mpadded',
+  'mphantom', 'mprescripts', 'mroot', 'mrow', 'ms', 'mscarries', 'mscarry',
+  'msgroup', 'msline', 'mspace', 'msqrt', 'msrow', 'mstack', 'mstyle', 'msub',
+  'msubsup', 'msup', 'mtable', 'mtd', 'mtext', 'mtr', 'munder', 'munderover',
+  'semantics',
+]);
+
 const NAMESPACE_PROVIDERS = {
   html: SYMBOLS.HTML_NAMESPACE,
   svg: SYMBOLS.SVG_NAMESPACE,
@@ -493,14 +528,22 @@ function placeElement(
     namespace = tag === 'svg' ? 'svg' : tag === 'math' ? 'mathml' : outer.namespace;
   }
 
+  if (namespace !== 'html' || SVG_ONLY_TAGS.has(tag) || MATHML_ONLY_TAGS.has(tag)) {
+    ctx.usedForeignDom = true;
+  }
+
   const foreignParent: ForeignParent | undefined =
     namespace === 'html'
       ? undefined
       : { namespace, name: tag.toLowerCase(), htmlEncoding: hasHtmlEncoding(node) };
-  // `<foreignObject>` outside an `<svg>` of this template is the child of an
-  // `<svg>` of another one.
+  // `<foreignObject>` or `<desc>` outside an `<svg>` of this template is the
+  // child of an SVG element outside it (of another template, or the element
+  // the template renders into). (`<title>` is an HTML element too, whose
+  // content is text.)
   const htmlChildren =
-    foreignParent !== undefined ? !staysForeign(foreignParent, '') : tag === 'foreignObject';
+    foreignParent !== undefined
+      ? !staysForeign(foreignParent, '')
+      : tag === 'foreignObject' || tag === 'desc';
 
   return {
     tag,

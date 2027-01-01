@@ -717,6 +717,7 @@ function serializeHelperCall(value: SerializedValue & { kind: 'helper' }, ctx?: 
 
   // Special handling for debugger - prepend this and use .call
   if (symbolName === SYMBOLS.DEBUGGER) {
+    if (ctx) ctx.usedDebugger = true;
     return `${symbolName}.call(this${args.length > 0 ? `, ${args.join(', ')}` : ''})`;
   }
 

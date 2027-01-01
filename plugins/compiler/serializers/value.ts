@@ -952,6 +952,7 @@ function buildHelper(
   // (emberjs/ember.js#21340: the native "{{#each-in}} with the key option"
   // tests) — `$__eachIn` resolves the key against each entry.
   if (name === INTERNAL_HELPERS.EACH_IN) {
+    ctx.usedEachIn = true;
     const source = positional[0];
     // Read in place: the call already runs inside the each's source getter.
     const sourceExpr =
@@ -1783,6 +1784,7 @@ function buildBuiltInHelper(
 
   // Special handling for debugger - prepend this and use .call
   if (symbol === SYMBOLS.DEBUGGER) {
+    ctx.usedDebugger = true;
     const callArgs = [B.id(ctxName), ...args];
     // Ember (compat and native): `{{debugger}}` passes the scope it can
     // inspect (`buildDebuggerScope`).

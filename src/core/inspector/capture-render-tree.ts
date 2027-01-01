@@ -42,11 +42,25 @@ import {
   type ComponentLike,
 } from '../shared';
 import { IN_ELEMENT_DESTINATION } from '../types';
-import { IfCondition } from '../control-flow/if';
+import type { IfCondition } from '../control-flow/if';
 import { HOST_HOOKS } from '../host-hooks';
 import { isNativeRuntime } from '../native-content';
 
 const ELEMENT_NODE = 1;
+
+// The brand of gxt's block wrappers (control-flow/if.ts, list.ts, dom.ts).
+const BLOCK_WRAPPER_SYMBOL = Symbol.for('gxt-block-wrapper');
+
+// An `{{#if}}` block, told by what it holds: the block-wrapper brand and the
+// branch it rendered. Not by its class, which would bring the whole of
+// control-flow/if.ts into an app that captures its render tree and has no
+// `{{#if}}`.
+function isIfBlock(component: object): component is IfCondition {
+  return (
+    (component as Record<symbol, unknown>)[BLOCK_WRAPPER_SYMBOL] === true &&
+    'prevComponent' in component
+  );
+}
 
 /**
  * The nearest ELEMENT ancestor of `node` (its enclosing element) — the value
@@ -235,7 +249,7 @@ export function componentToRenderTree(
   // `prevComponent` (single component or array) — surface it as a child. Skip
   // any `prevComponent` that is already on the walk path: that back-edge is the
   // stack-overflow trigger described above.
-  if (childs.length === 0 && component instanceof IfCondition) {
+  if (childs.length === 0 && isIfBlock(component)) {
     if (isArray(component.prevComponent)) {
       component.prevComponent.forEach((c) => {
         if (

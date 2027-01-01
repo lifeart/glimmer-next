@@ -311,6 +311,10 @@ export default defineConfig(({ mode }) => ({
             // The item reference follow runtime (a list keyed by position).
             // Dedicated entry so it tree-shakes out of a build without one.
             path.join(currentPath, "src", "core", "item-references.ts"),
+            // The SVG and MathML dom api of the Ember native runtime for an
+            // element outside a template. Dedicated entry, imported for its
+            // side effect, so it tree-shakes out of a build without one.
+            path.join(currentPath, "src", "core", "foreign-dom.ts"),
             // The runtime compiler's symbol table and setupGlobalScope, without
             // the compiler: a host that installs the globals for compiled
             // templates imports them from here.
@@ -437,6 +441,12 @@ export default defineConfig(({ mode }) => ({
         "src",
         "core",
         "item-references.ts",
+      ),
+      "@lifeart/gxt/foreign-dom": path.join(
+        currentPath,
+        "src",
+        "core",
+        "foreign-dom.ts",
       ),
       "@lifeart/gxt/runtime-scope": path.join(
         currentPath,

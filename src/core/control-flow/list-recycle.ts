@@ -261,17 +261,13 @@ function syncRecycleInner<T>(
 
 /**
  * Real teardown for a retired row that exceeds the pool cap: unsubscribe its
- * binding opcodes (rowCtx cascade), unregister its boundary marker, and drop
+ * binding opcodes (rowCtx cascade), forget its boundary marker, and drop
  * the fragment so the detached DOM becomes collectable. Mirrors what list
  * destruction would eventually do for pooled rows, just eagerly.
  */
 function destroyRecycledRow<T>(host: RecycleHost<T>, rec: RecycledRow<T>): void {
   host.destroyRowCtx(rec.key);
   host.markerSet.delete(rec.marker);
-  const _unreg = (
-    globalThis as { __gxtUnregisterListMarker?: (m: Comment) => void }
-  ).__gxtUnregisterListMarker;
-  if (_unreg) _unreg(rec.marker);
   rec.fragment = null;
 }
 
@@ -370,15 +366,10 @@ function buildRecycledRow<T>(
   const marker = IS_DEV_MODE
     ? api.comment(`recycle row ${key}`)
     : api.comment();
-  // Same contract as keyed per-item markers: track in markerSet (the list
-  // destructor's unregister loop walks it) and tell the host registry the
-  // comment is load-bearing — Ember's artifact stripper prunes unregistered
-  // empty comments, which would orphan the row's retire boundary.
+  // Tracked in markerSet as keyed per-item markers are (the list
+  // destructor's unregister loop walks it). The host's marker registry
+  // (`registerListMarker`) is not told of a recycled row's marker.
   host.markerSet.add(marker);
-  const _reg = (
-    globalThis as { __gxtRegisterListMarker?: (m: Comment) => void }
-  ).__gxtRegisterListMarker;
-  if (_reg) _reg(marker);
   const holder = new Cell<T>(
     item,
     IS_DEV_MODE ? `recycle-holder:${key}` : undefined,

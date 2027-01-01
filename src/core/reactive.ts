@@ -1307,16 +1307,14 @@ export function cell<T>(value: T, debugName?: string) {
 
 // For a reactive binding formula, register every LEAF object held by a tracked
 // cell as a value-owner of that cell with the Ember host (via the
-// `globalThis.__gxtRegisterObjectValueOwner` hook). This lets
+// `registerObjectValueOwner` host hook). This lets
 // `set(leafObj,'key',...)` reach the cell through Ember's SyncCore reverse
 // lookup — the attribute / inside-element analogue of the content-position
 // null-object fix. No-op when the hook is absent (standalone glimmer-next) or
 // the formula tracked no object-valued cells.
 export function registerLeafOwnersForFormula(f: MergedCell): void {
   try {
-    const hook =
-      HOST_HOOKS.registerObjectValueOwner ??
-      (globalThis as any).__gxtRegisterObjectValueOwner;
+    const hook = HOST_HOOKS.registerObjectValueOwner;
     if (typeof hook !== 'function') return;
     const cells = (f as any).relatedCells as Set<Cell> | undefined;
     if (!cells || cells.size === 0) return;
@@ -1343,8 +1341,8 @@ export function registerLeafOwnersForFormula(f: MergedCell): void {
 // touches no cell, so its wrapping formula reports `isConst` and the binding is
 // set ONCE and never updates (Ember's dynamic-content "undefined dynamic paths"
 // cases for attribute / inside-an-element positions). Materialize the leaf cell
-// on the current template `this` (exposed by the Ember host as
-// `globalThis.__gxtCurrentTemplateThis`) by reading it through `cellFor`, so a
+// on the current template `this` (exposed by the Ember host through the
+// `getCurrentTemplateThis` host hook) by reading it through `cellFor`, so a
 // re-evaluated formula now tracks a real cell that `set(context,'<path>',...)`
 // will dirty. Returns true if a cell was materialized (caller should treat the
 // binding as reactive). Best-effort: a no-op when the host hasn't exposed the
@@ -1381,7 +1379,7 @@ export function materializeAbsentPathCell(child: Function): boolean {
     if (!path) return false;
     const ctx = HOST_HOOKS.getCurrentTemplateThis
       ? HOST_HOOKS.getCurrentTemplateThis()
-      : (globalThis as any).__gxtCurrentTemplateThis;
+      : undefined;
     if (!ctx || typeof ctx !== 'object') return false;
     let cur: any = ctx;
     let materialized = false;

@@ -99,12 +99,21 @@ function parseModuleName(msg: string): string | null {
   if (endQuote === -1) return null;
   return afterMarker.substring(0, endQuote);
 }
-import type { AstTransform, CompileOptions, CompileResult, HBSChild, SourceMapV3, SourceMapOptions } from './types';
+import type { AstTransform, CompileOptions, CompileResult, HBSChild, HostFeature, SourceMapV3, SourceMapOptions } from './types';
 import { createContext, initializeVisitors, setSerializeChildFunction, type CompilerContext } from './context';
 import { visit, visitChildren, setSourceForRanges } from './visitors';
 import { usesGlimmerText } from './visitors/text';
 import { serialize, buildChildren, B, serializeJS } from './serializers';
 import { usedKeywordHelpers } from './serializers/symbols';
+
+// CompileResult.usedHostFeatures of the template `ctx` compiled.
+function usedHostFeatures(ctx: CompilerContext): HostFeature[] {
+  const features: HostFeature[] = [];
+  if (ctx.looseMode) features.push('byName');
+  if (ctx.usedEachIn) features.push('eachIn');
+  if (ctx.usedDebugger) features.push('debugger');
+  return features;
+}
 import { generateSourceMap, appendInlineSourceMap } from './sourcemap';
 import { enrichError, lineColumnToOffset, determineErrorCode, type ParseError } from './errors';
 
@@ -208,7 +217,9 @@ export function compile(
       usedRecycle: ctx.usedRecycle,
       usedItemRefs: ctx.usedItemRefs,
       usedMount: ctx.usedMount,
+      usedForeignDom: ctx.usedForeignDom,
       usedKeywords: usedKeywordHelpers(ctx.usedKeywords),
+      usedHostFeatures: usedHostFeatures(ctx),
       usedArgsAlias: ctx.usedArgsAlias,
       usedSlots: ctx.usedSlots,
       usedFw: ctx.usedFw,
@@ -361,7 +372,9 @@ export function compile(
       usedRecycle: ctx.usedRecycle,
       usedItemRefs: ctx.usedItemRefs,
       usedMount: ctx.usedMount,
+      usedForeignDom: ctx.usedForeignDom,
       usedKeywords: usedKeywordHelpers(ctx.usedKeywords),
+      usedHostFeatures: usedHostFeatures(ctx),
       usedArgsAlias: ctx.usedArgsAlias,
       usedSlots: ctx.usedSlots,
       usedFw: ctx.usedFw,

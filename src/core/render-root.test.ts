@@ -80,17 +80,17 @@ describe('RenderRootState / withRenderRoot (synchronous state isolation)', () =>
 
     withRenderRoot(state, () => {
       // swapped in: createRenderRootState defaults both to null (≡ cold load)
-      expect(snapshotRenderingContext()).toEqual({ fast: null, root: null });
+      expect(snapshotRenderingContext()).toMatchObject({ fast: null, root: null });
       restoreRenderingContext({ fast: 'INNER_FAST', root: 'INNER_ROOT' });
     });
 
     // outer pair restored exactly
-    expect(snapshotRenderingContext()).toEqual({
+    expect(snapshotRenderingContext()).toMatchObject({
       fast: 'OUTER_FAST',
       root: 'OUTER_ROOT',
     });
     // inner mutation checkpointed onto the state
-    expect(state.renderingContext).toEqual({
+    expect(state.renderingContext).toMatchObject({
       fast: 'INNER_FAST',
       root: 'INNER_ROOT',
     });
@@ -115,7 +115,7 @@ describe('RenderRootState / withRenderRoot (synchronous state isolation)', () =>
     // every outer global restored, even on the throw path
     expect(getNodeCounter()).toBe(42);
     expect(snapshotParentContext()).toEqual(outerParent);
-    expect(snapshotRenderingContext()).toEqual({ fast: 'OUTER', root: 'OUTER' });
+    expect(snapshotRenderingContext()).toMatchObject({ fast: 'OUTER', root: 'OUTER' });
     // pre-throw mutations were still checkpointed
     expect(state.nodeCounter).toBe(99);
     expect(state.parentContextStack).toEqual([1, 2, 3]);

@@ -29,6 +29,7 @@ export type {
   CompileOptions,
   AstTransform,
   CompileResult,
+  HostFeature,
   CompilerError,
   CompilerWarning,
   SourceMapV3,

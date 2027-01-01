@@ -16,6 +16,7 @@ import {
   RENDERING_CONTEXT,
 } from '../context';
 import { Root } from '../dom';
+import { HOST_HOOKS } from '../host-hooks';
 import type { Cell } from '../reactive';
 
 describe('getFirstNode', () => {
@@ -3812,7 +3813,7 @@ describe('SyncListComponent — Ember each-test parity', () => {
 // and silently corrupt the DOM order.
 //
 // The fix is a consumer-installable registry hook: the host environment
-// installs `globalThis.__gxtRegisterListMarker` (and its unregister twin),
+// registers the `registerListMarker` host hook (and its unregister twin),
 // the list calls them whenever it allocates / disposes a marker, and the
 // host then knows which empty comments to spare. This test verifies the
 // hook is invoked for top, bottom, and every per-item marker — and ONLY
@@ -3840,8 +3841,8 @@ describe('List marker consumer registry', () => {
     TREE.clear();
     PARENT.clear();
     CHILD.clear();
-    delete (globalThis as Record<string, unknown>).__gxtRegisterListMarker;
-    delete (globalThis as Record<string, unknown>).__gxtUnregisterListMarker;
+    delete HOST_HOOKS.registerListMarker;
+    delete HOST_HOOKS.unregisterListMarker;
     window.close();
   });
 
@@ -3851,14 +3852,10 @@ describe('List marker consumer registry', () => {
 
     const registered = new Set<Comment>();
     const unregistered = new Set<Comment>();
-    (
-      globalThis as { __gxtRegisterListMarker?: (m: Comment) => void }
-    ).__gxtRegisterListMarker = (m) => {
+    HOST_HOOKS.registerListMarker = (m) => {
       registered.add(m);
     };
-    (
-      globalThis as { __gxtUnregisterListMarker?: (m: Comment) => void }
-    ).__gxtUnregisterListMarker = (m) => {
+    HOST_HOOKS.unregisterListMarker = (m) => {
       unregistered.add(m);
     };
 

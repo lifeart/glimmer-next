@@ -39,7 +39,7 @@
  *                           marker-extent fragment walk.
  *   Rebind (ref-swapped item under a stable key): swap `frame.item`,
  *   re-create the thunks from the new item, re-run every slot, re-route the
- *   item-dep subscriptions. (Subsumes the `__gxtRebindEachItem` host hook —
+ *   item-dep subscriptions. (Subsumes the `rebindEachItem` host hook —
  *   frame mode is gated OFF when an Ember host is detected, see below.)
  *
  * Reactive core reuse: subscriptions go through the SAME `opsForTag` channel
@@ -56,8 +56,7 @@
  *   - `hasIndex === false` (bodies reading `{{index}}` need the per-row index
  *     formula machinery — v1);
  *   - not SSR / not rehydrating (block path can't adopt server DOM);
- *   - no Ember-host hooks installed (`__gxtRegisterObjectValueOwner` /
- *     `__gxtCurrentTemplateThis` / `__gxtRebindEachItem`): those hosts rely
+ *   - no Ember-host hooks installed (`registerHostHooks`): those hosts rely
  *     on per-binding formulas for leaf-owner registration
  *     (registerLeafOwnersForFormula / materializeAbsentPathCell) and on the
  *     rebind hook's proxy-holder swap — keep them on v1;
@@ -145,21 +144,14 @@ export function framesQualify(block: StaticBlockDef): boolean {
 /** Ember-host detection — hosts keep the v1 formula-based bindings.
  *
  * Detects host integration via the cross-instance `__gxtHostHooksInstalled`
- * sentinel (set by `registerHostHooks`, the formal API) OR the legacy
- * `globalThis.__gxt*` hook slots (pre-API integration that mutates globals).
+ * sentinel, which `registerHostHooks` sets.
  * The sentinel is required: a host that wires its channels through
  * `registerHostHooks` writes them into the module-local HOST_HOOKS, which a
  * differently-bundled frame-gate copy cannot see — so a hooks-table probe
  * would miss it and frame mode would wrongly engage, breaking the host's
  * formula-based reactivity bridge. */
 export function frameHostHooksInstalled(): boolean {
-  const g = globalThis as Record<string, unknown>;
-  return (
-    g.__gxtHostHooksInstalled === true ||
-    typeof g.__gxtRegisterObjectValueOwner === 'function' ||
-    g.__gxtCurrentTemplateThis !== undefined ||
-    typeof g.__gxtRebindEachItem === 'function'
-  );
+  return (globalThis as Record<string, unknown>).__gxtHostHooksInstalled === true;
 }
 
 /**

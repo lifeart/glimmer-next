@@ -289,11 +289,26 @@ export interface CompilerContext {
   usedMount: boolean;
 
   /**
+   * Ground truth: set by the element visitor when the template has an element
+   * of the SVG or MathML namespace, or an element that exists in SVG or
+   * MathML only (CompileResult.usedForeignDom).
+   */
+  usedForeignDom: boolean;
+
+  /**
    * Ground truth: the host's keyword helpers the template calls
    * (EMBER_KEYWORDS, visitors/keywords.ts), so the module assembler imports
    * them from the host's keyword module.
    */
   usedKeywords: Set<string>;
+
+  /**
+   * Ground truth: set by the value serializers when the template reads the
+   * entries of an `{{#each-in}}` source (`$__eachIn`) / has a `{{debugger}}`
+   * statement (CompileResult.usedHostFeatures).
+   */
+  usedEachIn: boolean;
+  usedDebugger: boolean;
 
   /**
    * EMBER_KEYWORDS: the first argument of the `fn` call whose arguments are
@@ -447,7 +462,10 @@ export function createContext(
     usedRecycle: false,
     usedItemRefs: false,
     usedMount: false,
+    usedForeignDom: false,
     usedKeywords: new Set(),
+    usedEachIn: false,
+    usedDebugger: false,
     fnCallback: null,
     usedArgsAlias: false,
     usedSlots: false,

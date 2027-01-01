@@ -10,7 +10,14 @@ import {
 import { createRequire } from 'node:module';
 import { Preprocessor } from 'content-tag';
 import { processTemplate, type ResolvedHBS } from './babel';
-import { compile, formatErrorForDisplay, generateSourceMap, type MappingTreeNode, type SourceMapV3 } from './compiler/index';
+import {
+  compile,
+  formatErrorForDisplay,
+  generateSourceMap,
+  type HostFeature,
+  type MappingTreeNode,
+  type SourceMapV3,
+} from './compiler/index';
 import { resolveTemplateTypeHintsWithChecker, mergeTypeHints } from './type-checker-hints';
 
 import {
@@ -20,6 +27,7 @@ import {
   MAIN_IMPORT,
   ITEM_REFS_IMPORT,
   ITEM_REFS_SYMBOLS,
+  FOREIGN_DOM_IMPORT,
   MOUNT_SYMBOL,
 } from './symbols';
 import {
@@ -74,6 +82,17 @@ function withItemRefsImport(moduleCode: string, usedItemRefs: boolean): string {
   return `${ITEM_REFS_IMPORT_STATEMENT}\n${moduleCode}`;
 }
 
+// The SVG and MathML dom api of the Ember native runtime for an element
+// outside a template ('@lifeart/gxt/foreign-dom'), imported for its side
+// effect by a module whose templates have foreign content
+// (CompileResult.usedForeignDom) and by no other, so it is in no build whose
+// templates have none. Outside EMBER_NATIVE the runtime reads that api
+// directly, and nothing is imported.
+function withForeignDomImport(moduleCode: string, usedForeignDom: boolean, flags: Flags): string {
+  if (!usedForeignDom || flags.EMBER_NATIVE !== true) return moduleCode;
+  return `import ${JSON.stringify(FOREIGN_DOM_IMPORT)};\n${moduleCode}`;
+}
+
 /**
  * Where a compiled module gets the Ember `{{mount}}` keyword's function
  * (`$_mount`, EMBER_NATIVE) from: the host's mount module. gxt has no mount
@@ -122,6 +141,41 @@ function withKeywordImport(
     );
   }
   return `import { ${usedKeywords.join(', ')} } from ${JSON.stringify(keywordRuntime.import)};\n${moduleCode}`;
+}
+
+/**
+ * A host module that implements one host feature of a template
+ * (CompileResult.usedHostFeatures): when it is evaluated it registers the
+ * host hook the gxt runtime asks for the feature (`registerHostHooks`).
+ */
+export type HostFeatureRuntime = { import: string };
+
+/**
+ * The host's module for each host feature, from the assembler's
+ * `byNameRuntime`, `eachInRuntime` and `debuggerRuntime` options.
+ */
+export type HostFeatureRuntimes = { readonly [feature in HostFeature]?: HostFeatureRuntime };
+
+const HOST_FEATURES: readonly HostFeature[] = ['byName', 'eachIn', 'debugger'];
+
+// The host's module of each host feature the module's templates use, imported
+// for its side effect by that module and by no other, so the host's
+// implementation of a feature is in no build that never uses it. A feature the
+// host names no module for imports nothing: the host registers that hook
+// itself, for every template.
+function withHostFeatureImports(
+  moduleCode: string,
+  usedFeatures: readonly HostFeature[],
+  runtimes: HostFeatureRuntimes,
+): string {
+  let imports = '';
+  for (const feature of HOST_FEATURES) {
+    const runtime = runtimes[feature];
+    if (runtime !== undefined && usedFeatures.includes(feature)) {
+      imports += `import ${JSON.stringify(runtime.import)};\n`;
+    }
+  }
+  return imports + moduleCode;
 }
 
 // EMBER_NATIVE / EMBER_OUTLET: the native-layer symbols ($_tpl brand, $__tag
@@ -201,8 +255,12 @@ interface ProcessedTemplate {
   usedItemRefs: boolean;
   /** Ground truth from the compiler: a call of the host's `$_mount` (CompileResult.usedMount). */
   usedMount: boolean;
+  /** Ground truth from the compiler: foreign content (CompileResult.usedForeignDom). */
+  usedForeignDom: boolean;
   /** Ground truth from the compiler: the host's keyword helpers it calls (CompileResult.usedKeywords). */
   usedKeywords: readonly string[];
+  /** Ground truth from the compiler: the host features it needs (CompileResult.usedHostFeatures). */
+  usedHostFeatures: readonly HostFeature[];
   /**
    * Ground-truth preamble flags from the compiler (CompileResult). Each marks
    * that the compiled body actually references the corresponding wrapper local,
@@ -423,6 +481,7 @@ function processTransformedFiles(
   format: boolean = false,
   mountRuntime?: MountRuntime,
   keywordRuntime?: KeywordRuntime,
+  hostFeatureRuntimes: HostFeatureRuntimes = {},
 ): TransformResult {
   const txt = babelResult?.code ?? '';
 
@@ -488,7 +547,9 @@ function processTransformedFiles(
       usedRecycle: result.usedRecycle,
       usedItemRefs: result.usedItemRefs,
       usedMount: result.usedMount,
+      usedForeignDom: result.usedForeignDom,
       usedKeywords: result.usedKeywords,
+      usedHostFeatures: result.usedHostFeatures,
       usedArgsAlias: result.usedArgsAlias,
       usedSlots: result.usedSlots,
       usedFw: result.usedFw,
@@ -566,22 +627,33 @@ function processTransformedFiles(
   const anyRecycle = processedTemplates.some((template) => template.usedRecycle);
   const anyItemRefs = processedTemplates.some((template) => template.usedItemRefs);
   const anyMount = processedTemplates.some((template) => template.usedMount);
+  const anyForeignDom = processedTemplates.some((template) => template.usedForeignDom);
   const keywords = [
     ...new Set(processedTemplates.flatMap((template) => template.usedKeywords)),
   ].sort();
 
+  const hostFeatures = processedTemplates.flatMap((template) => template.usedHostFeatures);
+
   // Build final code by replacing $placeholder markers
   let src = withNativeImport(
-    withKeywordImport(
-      withMountImport(
-        withItemRefsImport(withRecycleImport(txt ?? '', anyRecycle), anyItemRefs),
-        anyMount,
-        mountRuntime,
-        fileName,
+    withForeignDomImport(
+      withHostFeatureImports(
+        withKeywordImport(
+          withMountImport(
+            withItemRefsImport(withRecycleImport(txt ?? '', anyRecycle), anyItemRefs),
+            anyMount,
+            mountRuntime,
+            fileName,
+          ),
+          keywords,
+          keywordRuntime,
+          fileName,
+        ),
+        hostFeatures,
+        hostFeatureRuntimes,
       ),
-      keywords,
-      keywordRuntime,
-      fileName,
+      anyForeignDom,
+      globalFlags,
     ),
     globalFlags,
   );
@@ -838,6 +910,27 @@ export interface TransformOptions {
    * (EMBER_KEYWORDS). Without it such a module is a compile error.
    */
   keywordRuntime?: KeywordRuntime;
+  /**
+   * The host modules that implement a host feature of a template, each
+   * imported for its side effect by the modules whose templates use the
+   * feature (CompileResult.usedHostFeatures), and by no other:
+   *   - `byNameRuntime`: resolution by name, for a `strictMode: false`
+   *     template under EMBER_LOOSE_COMPONENTS;
+   *   - `eachInRuntime`: the entries of an `{{#each-in}}` source (EMBER_NATIVE);
+   *   - `debuggerRuntime`: the `{{debugger}}` statement.
+   * Without an option nothing is imported for that feature.
+   */
+  byNameRuntime?: HostFeatureRuntime;
+  eachInRuntime?: HostFeatureRuntime;
+  debuggerRuntime?: HostFeatureRuntime;
+}
+
+function hostFeatureRuntimes(options: TransformOptions): HostFeatureRuntimes {
+  return {
+    ...(options.byNameRuntime === undefined ? {} : { byName: options.byNameRuntime }),
+    ...(options.eachInRuntime === undefined ? {} : { eachIn: options.eachInRuntime }),
+    ...(options.debuggerRuntime === undefined ? {} : { debugger: options.debuggerRuntime }),
+  };
 }
 
 export function transform(
@@ -936,6 +1029,7 @@ export function transform(
         mode === 'development', // Enable formatting in dev mode
         options.mountRuntime,
         options.keywordRuntime,
+        hostFeatureRuntimes(options),
       ));
     });
   } else {
@@ -955,6 +1049,7 @@ export function transform(
       mode === 'development', // Enable formatting in dev mode
       options.mountRuntime,
       options.keywordRuntime,
+      hostFeatureRuntimes(options),
     ));
   }
 }

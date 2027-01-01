@@ -157,6 +157,12 @@ describe('foreign content: the namespace of an element', () => {
     );
   });
 
+  test('<desc> without an <svg> around it has HTML children, <title> is left as it is', () => {
+    expect(namespaces('<desc><b id="x"></b></desc>')).toEqual({ desc: 'html', '#x': 'html' });
+    expect(compile('<desc><b></b></desc>').code).toContain(SYMBOLS.HTML_NAMESPACE);
+    expect(compile('<title><b></b></title>').code).not.toContain(SYMBOLS.HTML_NAMESPACE);
+  });
+
   test('a namespace provider is only around an element that changes the namespace', () => {
     const count = (code: string, symbol: string) => code.split(`${symbol},`).length - 1;
 
@@ -186,6 +192,19 @@ describe('foreign content: tags that end it', () => {
       expect(result.errors[0]!.message).toMatch(/inside an SVG context/);
     });
   }
+
+  test('the body of a native {{#in-element}} is placed as the first elements of a template are', () => {
+    const native = { flags: { EMBER_NATIVE: true, EMBER_IN_ELEMENT: true } as never };
+    const template = '<svg>{{#in-element this.dest}}<div></div><svg><rect /></svg>{{/in-element}}</svg>';
+    // Under the Ember native runtime the destination decides the namespace.
+    const result = compile(template, native);
+    expect(result.errors).toEqual([]);
+    expect(result.code.split(`${SYMBOLS.SVG_NAMESPACE},`).length - 1).toBe(2);
+    // Elsewhere the block keeps the element it is written in.
+    const standalone = compile(template);
+    expect(standalone.errors).toHaveLength(1);
+    expect(standalone.errors[0]!.code).toBe('E017');
+  });
 
   test('they are allowed where the HTML rules apply', () => {
     for (const template of [
