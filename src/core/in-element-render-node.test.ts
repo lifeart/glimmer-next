@@ -434,7 +434,7 @@ describe('the render node of an {{#in-element}} block (Ember native runtime)', (
     two.remove();
   });
 
-  test('without the native runtime the block renders in the context it is written in: no node of its own', () => {
+  test('without the native runtime the scope of the block is no in-element node of the render tree', () => {
     setNativeContentBinding(null);
     const span = fixture.document.createElement('span');
     $_inElement(dest, () => [span as unknown as Node], fixture.root as never, IN_ELEMENT_CLEAR);
