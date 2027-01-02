@@ -88,6 +88,52 @@ describe('compileTemplateSource ≡ the AOT <template> wrapper', () => {
     expect(result.errors.length).toBeGreaterThan(0);
     expect(result.source).toBe('');
   });
+
+  test('AST transforms run on the parsed template, before codegen', () => {
+    const seen: string[] = [];
+    let moduleName: unknown;
+    const result = compileTemplateSource('<p>{{this.a}}</p>{{#each this.rows as |row|}}{{row}}{{/each}}', {
+      flags: EMBER_NATIVE_FLAGS,
+      moduleName: 'my/template',
+      transforms: [
+        // a read-only visitor, as a host's syntax check is
+        (env) => {
+          moduleName = (env.meta as { moduleName?: string }).moduleName;
+          return {
+            name: 'reads-the-template',
+            visitor: {
+              Template(node) {
+                for (const statement of node.body) seen.push(statement.type);
+              },
+            },
+          };
+        },
+        // a rewrite
+        {
+          PathExpression(node) {
+            if (node.original === 'this.a') node.original = 'this.b';
+          },
+        },
+      ],
+    });
+    expect(result.errors).toHaveLength(0);
+    expect(seen).toEqual(['ElementNode', 'BlockStatement']);
+    expect(moduleName).toBe('my/template');
+    expect(result.source).toContain('"b"');
+    expect(result.source).not.toContain('"a"');
+  });
+
+  test('without transforms the source is what it is without the option', () => {
+    for (const tpl of CORPUS) {
+      const plain = compileTemplateSource(tpl, { flags: EMBER_NATIVE_FLAGS });
+      expect(compileTemplateSource(tpl, { flags: EMBER_NATIVE_FLAGS, transforms: [] })).toEqual(
+        plain
+      );
+      expect(
+        compileTemplateSource(tpl, { flags: EMBER_NATIVE_FLAGS, transforms: [{}] }).source
+      ).toBe(plain.source);
+    }
+  });
 });
 
 describe('template scope names (the runtime host binds them from the main entry)', () => {
