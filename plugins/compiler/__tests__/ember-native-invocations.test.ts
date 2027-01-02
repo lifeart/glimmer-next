@@ -214,7 +214,7 @@ describe('EMBER_NATIVE off: historic output', () => {
       '$_maybeModifier(tagIt, $n, [this.a], {})'
     );
     expect(code('{{fmt (concat "a" this.b)}}', COMPAT, ['fmt', 'concat'])).toContain(
-      '$_maybeHelper(fmt, [$_maybeHelper(concat, ["a", $_argThunk(() => this.b)], {}, this, 0)], {}, this, 1)'
+      '$_maybeHelper(fmt, [$_maybeHelper(concat, ["a", $_argThunk(() => this.b)], {}, this, 0)], {}, this, 1, undefined, true)'
     );
     // `<@comp />` is a dynamic component in Ember compat too (dynamic-at-tag.test.ts);
     // standalone gxt keeps the historic element form.
@@ -298,8 +298,11 @@ describe('Ember compat: (component …) call sites', () => {
 });
 
 describe('Ember compat: helper call sites of a known binding', () => {
-  // `$_maybeHelper(<binding>, […], {…}, <render context>, <site index>)`
-  const SITE = /\$_maybeHelper\((\w+), \[[^\]]*\], \{[^}]*\}, (\w+), (\d+)\)/g;
+  // `$_maybeHelper(<binding>, […], {…}, <render context>, <site index>)`, and
+  // the mark of a call in content position after it
+  // (helper-result-content.test.ts).
+  const SITE =
+    /\$_maybeHelper\((\w+), \[[^\]]*\], \{[^}]*\}, (\w+), (\d+)(?:, undefined, true)?\)/g;
 
   function sites(tpl: string, bindings: string[]) {
     return [...code(tpl, COMPAT, bindings).matchAll(SITE)].map((m) => [m[1], m[2], Number(m[3])]);
@@ -307,7 +310,7 @@ describe('Ember compat: helper call sites of a known binding', () => {
 
   test('the render context and a site index follow the named arguments', () => {
     const c = code('{{count "a" n=1}}', COMPAT, ['count']);
-    expect(c).toContain('$_maybeHelper(count, ["a"], { n: 1 }, this, 0)');
+    expect(c).toContain('$_maybeHelper(count, ["a"], { n: 1 }, this, 0, undefined, true)');
   });
 
   test('each call of a template has its own index, two calls of one binding too', () => {
@@ -320,7 +323,9 @@ describe('Ember compat: helper call sites of a known binding', () => {
 
   test('a call in a sub-expression and in an attribute has its site', () => {
     const c = code('<p title={{count "a"}}>{{other (count "b")}}</p>', COMPAT, ['count', 'other']);
-    const indexes = [...c.matchAll(/\{\}, this, (\d+)\)/g)].map((m) => Number(m[1]));
+    const indexes = [...c.matchAll(/\{\}, this, (\d+)(?:, undefined, true)?\)/g)].map((m) =>
+      Number(m[1])
+    );
     expect(indexes).toHaveLength(3);
     expect(new Set(indexes).size).toBe(3);
   });
@@ -333,14 +338,26 @@ describe('Ember compat: helper call sites of a known binding', () => {
 
   test('the index is one of the template, shared with its (component …) sites', () => {
     const c = code('<p>{{count "a"}}</p>{{yield (component "x-a")}}<p>{{count "b"}}</p>', COMPAT, ['count']);
-    const indexes = [...c.matchAll(/, this, (\d+)\)/g)].map((m) => Number(m[1]));
+    const indexes = [...c.matchAll(/, this, (\d+)(?:, undefined, true)?\)/g)].map((m) =>
+      Number(m[1])
+    );
     expect(indexes).toHaveLength(3);
     expect(new Set(indexes).size).toBe(3);
   });
 
-  test('a call by name is unchanged: its context, no site', () => {
-    expect(code('{{my-helper "a"}}', COMPAT)).toContain('$_maybeHelper("my-helper", ["a"], this)');
-    expect(code('{{my-helper "a" n=1}}', COMPAT)).toContain('$_maybeHelper("my-helper", ["a"], { n: 1 }, this)');
+  test('a call by name has no site: its context, and in content position the mark', () => {
+    expect(code('<p title={{my-helper "a"}}></p>', COMPAT)).toContain(
+      '$_maybeHelper("my-helper", ["a"], this)'
+    );
+    expect(code('<p title={{my-helper "a" n=1}}></p>', COMPAT)).toContain(
+      '$_maybeHelper("my-helper", ["a"], { n: 1 }, this)'
+    );
+    expect(code('{{my-helper "a"}}', COMPAT)).toContain(
+      '$_maybeHelper("my-helper", ["a"], {}, this, undefined, undefined, true)'
+    );
+    expect(code('{{my-helper "a" n=1}}', COMPAT)).toContain(
+      '$_maybeHelper("my-helper", ["a"], { n: 1 }, this, undefined, undefined, true)'
+    );
   });
 
   test('without the Ember integration the call of a binding is unchanged', () => {

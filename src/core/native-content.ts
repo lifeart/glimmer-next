@@ -159,11 +159,34 @@ export function nativeContentText(value: unknown): string {
  * class constructor would throw, a managed helper would bypass its manager).
  * Plain functions are still called (gxt's — and Glimmer's default-manager —
  * semantics for a function value in content position).
+ *
+ * With a compat host's binding (not the native runtime's) a function that is
+ * not a getter the compiler made of an argument is the value itself, a helper
+ * without arguments: it is called once, and what it returns is content as
+ * Glimmer appends a helper's result (a returned function, component or helper
+ * is its text, not rendered or called).
  */
 export function nativeDeepFnValue(fn: Function): unknown {
   let value: unknown = fn();
   while (isFn(value)) {
     if (hostKind(value) !== CONTENT_TEXT) return value;
+    // `$_isArgThunk`: the brand of a getter the compiler made of an argument
+    // (helpers/-private.ts `$_argThunk`), read here without that module, so
+    // the modules of a native build stay as they are.
+    if (
+      !EMBER_NATIVE &&
+      BINDING === null &&
+      (value as { $_isArgThunk?: boolean }).$_isArgThunk !== true
+    ) {
+      value = (value as () => unknown)();
+      if (
+        isFn(value) ||
+        (value !== null && typeof value === 'object' && hostKind(value) > CONTENT_HTML)
+      ) {
+        return nativeContentText(value);
+      }
+      break;
+    }
     value = (value as () => unknown)();
   }
   if (typeof value === 'object' && value !== null && isTagLike(value)) {
