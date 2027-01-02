@@ -91,7 +91,9 @@ import {
   nativeContentText,
   isContentComponent,
   isNativeRuntime,
+  contentBinding,
   setNativeContentBinding,
+  stashInitialContent,
   takeInitialContent,
   type ContentKind,
 } from './native-content';
@@ -306,11 +308,16 @@ export function $_modifierHelper(params: any[], hash: Record<string, unknown>, c
 /**
  * Helper helper - curries a helper with pre-bound args.
  */
-export function $_helperHelper(params: any[], hash: Record<string, unknown>, ctx?: unknown) {
+export function $_helperHelper(
+  params: any[],
+  hash: Record<string, unknown>,
+  ctx?: unknown,
+  site?: number,
+) {
   if (EMBER_NATIVE) {
     // Ember native layer (G9): a curried helper value, resolved by the host
-    // helper manager when `$_maybeHelper` invokes it.
-    return $_curry(CURRIED_HELPER, params, hash, ctx) as never;
+    // helper manager when `$_maybeHelper` invokes it; kept per call site.
+    return $_curry(CURRIED_HELPER, params, hash, ctx, site) as never;
   }
   const helperFn = $_unwrapHelperArg(params[0]) as Function;
   const boundParams = params.slice(1);
@@ -874,6 +881,9 @@ export function $ev(
   eventName: string,
   fn: EventListener | ModifierFn,
   destructors: DestructorFn[],
+  // Ember compat, a static block's text slot: the row's render context, which
+  // a value that is no text is rendered in.
+  contentCtx?: ComponentLike,
 ) {
   if (eventName === EVENT_TYPE.TEXT_CONTENT) {
     const resolvedHere = isFn(fn);
@@ -885,6 +895,46 @@ export function $ev(
       api.textContent(element, result as string);
     } else {
       const bindText = resolvedHere ? opcodeForCreatedContent : opcodeFor;
+      if (WITH_EMBER_INTEGRATION && !EMBER_NATIVE && contentCtx !== undefined) {
+        if (!isTagLike(result)) {
+          // A constant that is no text and nothing the host renders: its
+          // text, as dynamic content shows it.
+          api.textContent(element, nativeContentText(result));
+          return;
+        }
+        // The value is dynamic content. While it is text the slot stays a
+        // text binding on the element: one check of the value, no node and
+        // no call of the host. The first value that is no text (trusted HTML,
+        // a node, a component, a helper) hands the slot over, once, to the
+        // host's content binding, on a text node of the element: it renders
+        // that value and every later one, text included. (A text binding
+        // shows each of those as its string.)
+        let handedOver = false;
+        destructors.push(
+          bindText(result as AnyCell, (value) => {
+            if (handedOver) return;
+            if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
+              const binding = contentBinding();
+              if (binding !== null) {
+                handedOver = true;
+                api.textContent(element, '');
+                const text = api.text('');
+                api.insert(element, text);
+                // The binding applies this value: it does not read it again.
+                stashInitialContent(result as object, value);
+                registerDestructor(
+                  contentCtx,
+                  binding(api, contentCtx, null, text, result as MergedCell),
+                );
+                return;
+              }
+            }
+            api.textContent(element, String(value ?? ''));
+            registerLeafOwnersForFormula(result as MergedCell);
+          }),
+        );
+        return;
+      }
       destructors.push(
         bindText(result as AnyCell, (value) => {
           api.textContent(element, String(value ?? ''));
@@ -2138,7 +2188,12 @@ export const $_maybeHelper = (
       $_MANAGERS.helper.canHandle(value) &&
       isCompatHelperDefinition(value)
     ) {
-      return $_MANAGERS.helper.handle(value, args, _hash);
+      // With the render context and the site of the call, when it has them (a
+      // content unit invoking its helper value passes itself): the host can
+      // keep the helper's instance there and destroy it with that context.
+      return _ctx === undefined
+        ? $_MANAGERS.helper.handle(value, args, _hash)
+        : $_MANAGERS.helper.handle(value, args, _hash, _ctx, _site);
     }
     return value(...$_unwrapArgs(args));
   }

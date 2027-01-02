@@ -293,6 +293,21 @@ describe('$_maybeHelper()', () => {
       expect(handle).toHaveBeenCalledTimes(3);
     });
 
+    test('a call with a render context passes it and its site to the manager', () => {
+      const handle = installManager();
+      HOST_HOOKS.classifyContent = undefined;
+      class Helper {}
+      class Greeting extends Helper {}
+      // a render context, as a content unit that invokes its helper value passes itself
+      const ctx = {};
+
+      expect($_maybeHelper(Greeting, [], {}, ctx, 0)).toBe('managed');
+      expect(handle).toHaveBeenLastCalledWith(Greeting, [], {}, ctx, 0);
+      // control: a call without one is the three arguments it was
+      expect($_maybeHelper(Greeting, [], {})).toBe('managed');
+      expect(handle).toHaveBeenLastCalledWith(Greeting, [], {});
+    });
+
     test('dispatches a helper subclass when the host has no classifier', () => {
       const handle = installManager();
       HOST_HOOKS.classifyContent = undefined;

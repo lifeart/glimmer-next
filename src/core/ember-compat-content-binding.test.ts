@@ -18,8 +18,13 @@ import { describe, test, expect, beforeEach, afterEach } from 'vitest';
 // The compat test runtime (and with it the main entry) first: vite-node
 // populates `export *` namespaces in import order (see
 // plugins/__tests__/template-source.test.ts).
-import { compileCompat, useEmberCompatRuntime } from './__test-utils__/ember-compat';
-import { $template, COMPONENT_ID_PROPERTY } from './shared';
+import { COMPAT_FLAGS, compileCompat, useEmberCompatRuntime } from './__test-utils__/ember-compat';
+import { compileTemplateSource } from '../../plugins/runtime-compiler';
+import { $template, COMPONENT_ID_PROPERTY, RENDERED_NODES_PROPERTY, addToTree } from './shared';
+import { Component } from './component';
+import { registerDestructorBatch } from './glimmer/destroyable';
+import { destroyElementSync } from './destroy';
+import { $_blk } from './static-block';
 import { cId } from './tree';
 import { cell } from './reactive';
 import { syncDom } from './runtime';
@@ -198,6 +203,189 @@ describe('Ember compat: a host content binding renders content outside an elemen
       $_MANAGERS.component.canHandle = saved.canHandle;
       $_MANAGERS.component.handle = saved.handle;
     }
+  });
+
+  // A list row that is one element is built from a static block: the
+  // element's markup, cloned, with the row's values set in its slots
+  // (`StaticBlock.create`, which a list calls with the row's render context).
+  // The sole `{{value}}` of an element is a text slot. While its value is text
+  // it is a text binding on the element; the first value that is no text
+  // hands it over to the host's content binding.
+  describe('the text slot of a static block row', () => {
+    const ROW = '{{#each rows.value as |row|}}<em>{{row.v.value}}</em>{{/each}}';
+    // How often the host's content binding was created and unbound.
+    let bound: number;
+    let unbound: number;
+
+    function registerCountingContent() {
+      registerHostHooks({
+        contentBinding: (api, treeParent, owner, textNode, f) => {
+          bound++;
+          const unbind = bindNativeContent(api, treeParent, owner, textNode, f);
+          return () => {
+            unbound++;
+            unbind();
+          };
+        },
+        classifyContent: (value) =>
+          value instanceof SafeString
+            ? 'html'
+            : typeof value === 'function' && (value as { isHelper?: boolean }).isHelper
+              ? 'helper'
+              : undefined,
+      });
+    }
+
+    beforeEach(() => {
+      bound = 0;
+      unbound = 0;
+    });
+
+    // A row of `ROW` with `value` in its text slot, as a list builds it and
+    // inserts it: its element, and the teardown of the row's render context.
+    function row(value: () => unknown, ctx: boolean = true) {
+      const block = $_blk('<em></em>', [{ p: [], k: 'text' }]);
+      const destructors: Array<() => void> = [];
+      const context = new Component({});
+      context[RENDERED_NODES_PROPERTY] = [];
+      addToTree(compat.fixture.root, context);
+      const element = (
+        ctx
+          ? block.create(compat.fixture.api, [value], destructors, context)
+          : block.create(compat.fixture.api, [value], destructors)
+      ) as Element;
+      registerDestructorBatch(context, destructors);
+      compat.fixture.container.appendChild(element);
+      return {
+        element,
+        destroy: () => destroyElementSync(context, false, compat.fixture.api),
+      };
+    }
+
+    // The one text node `textContent` made, and nothing else.
+    function isPlainText(element: Element, text: string) {
+      expect(element.childNodes.length).toBe(1);
+      expect(element.firstChild!.nodeType).toBe(3);
+      expect(element.textContent).toBe(text);
+    }
+
+    test('a compat build emits the row as a static block with a text slot', () => {
+      const { source, errors } = compileTemplateSource(ROW, {
+        flags: { ...COMPAT_FLAGS, FORCE_SYNC_LIST: true },
+        bindings: new Set(['rows']),
+      });
+      expect(errors).toHaveLength(0);
+      expect(source).toContain('$_blk("<em></em>", [{ p: [], k: "text" }])');
+    });
+
+    test('text stays a text binding on the element: no node of its own, no content binding', async () => {
+      registerCountingContent();
+      const value = cell<unknown>('one');
+      const { element } = row(() => value.value);
+      isPlainText(element, 'one');
+
+      for (const next of ['two', 3, true, '<b>not html</b>']) {
+        value.update(next);
+        await syncDom();
+        isPlainText(element, String(next));
+      }
+      value.update(null);
+      await syncDom();
+      expect(element.textContent).toBe('');
+      value.update('back');
+      await syncDom();
+      isPlainText(element, 'back');
+      expect(bound).toBe(0);
+    });
+
+    test('text, then trusted HTML, a node and a helper, then text: the slot is handed over once', async () => {
+      registerCountingContent();
+      const value = cell<unknown>('text');
+      const { element } = row(() => value.value);
+      isPlainText(element, 'text');
+      expect(bound).toBe(0);
+
+      value.update(new SafeString('<b>bold</b>'));
+      await syncDom();
+      expect(htmlOf(element)).toBe('<b>bold</b>');
+      expect(bound).toBe(1);
+
+      const node = em('node');
+      value.update(node);
+      await syncDom();
+      expect(htmlOf(element)).toBe('<em>node</em>');
+      expect(element.firstElementChild).toBe(node);
+
+      value.update(Object.assign(() => 'from helper', { isHelper: true }));
+      await syncDom();
+      expect(htmlOf(element)).toBe('from helper');
+      expect(node.isConnected).toBe(false);
+
+      value.update('text again');
+      await syncDom();
+      expect(htmlOf(element)).toBe('text again');
+
+      value.update(new SafeString('<u>html again</u>'));
+      await syncDom();
+      expect(htmlOf(element)).toBe('<u>html again</u>');
+      expect(bound).toBe(1);
+    });
+
+    test('a first value that is no text is handed over at once, and read once', () => {
+      registerCountingContent();
+      const value = cell<unknown>(new SafeString('<b>bold</b>'));
+      let reads = 0;
+      const { element } = row(() => {
+        reads++;
+        return value.value;
+      });
+      expect(htmlOf(element)).toBe('<b>bold</b>');
+      expect(bound).toBe(1);
+      expect(reads).toBe(1);
+    });
+
+    test('a constant: trusted HTML is rendered, text is the element\'s text, a list is its text', () => {
+      registerCountingContent();
+      const html = new SafeString('<b>bold</b>');
+      expect(htmlOf(row(() => html).element)).toBe('<b>bold</b>');
+      expect(bound).toBe(1);
+      isPlainText(row(() => 'text').element, 'text');
+      const list = ['a', 'b'];
+      expect(row(() => list).element.textContent).toBe('a,b');
+      expect(bound).toBe(1);
+    });
+
+    test('the handed-over binding is unbound with the row', async () => {
+      registerCountingContent();
+      const value = cell<unknown>('text');
+      const { element, destroy } = row(() => value.value);
+      value.update(new SafeString('<b>bold</b>'));
+      await syncDom();
+      expect(htmlOf(element)).toBe('<b>bold</b>');
+      expect([bound, unbound]).toEqual([1, 0]);
+
+      destroy();
+      expect([bound, unbound]).toEqual([1, 1]);
+      value.update('after');
+      await syncDom();
+      expect(htmlOf(element)).not.toContain('after');
+    });
+
+    test('control: without the row\'s context trusted HTML is its text', () => {
+      registerCountingContent();
+      const html = cell<unknown>(new SafeString('<b>bold</b>'));
+      expect(htmlOf(row(() => html.value, false).element)).toBe('&lt;b&gt;bold&lt;/b&gt;');
+      expect(bound).toBe(0);
+    });
+
+    test('without a host content binding text is the element\'s text, as before', async () => {
+      const value = cell<unknown>('text');
+      const { element } = row(() => value.value);
+      isPlainText(element, 'text');
+      value.update('more <b>text</b>');
+      await syncDom();
+      isPlainText(element, 'more <b>text</b>');
+    });
   });
 
   test('the binding gets the content formula and applies the value read on creation', async () => {

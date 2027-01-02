@@ -15,7 +15,7 @@ import { Component } from './component';
 import { RENDERED_NODES_PROPERTY, COMPONENT_ID_PROPERTY, addToTree, $template } from './shared';
 import { $SELF } from './self';
 import { cId } from './tree';
-import { $_c, $_args, $_edp, $_componentHelper } from './dom';
+import { $_c, $_args, $_edp, $_componentHelper, $_helperHelper } from './dom';
 import { createDOMFixture, type DOMFixture } from './__test-utils__';
 import { useNativeRuntime } from './__test-utils__/native-runtime';
 import { renderElement } from './render-core';
@@ -23,7 +23,7 @@ import { HOST_HOOKS, registerHostHooks } from './host-hooks';
 import { tagFor, dirtyCell } from './tags';
 import { syncDom } from './runtime';
 import { $_MANAGERS } from './manager-integration';
-import { isCurried, resolveCurried, CURRIED_COMPONENT } from './curried';
+import { getCurried, isCurried, resolveCurried, CURRIED_COMPONENT, CURRIED_HELPER } from './curried';
 import { compileTemplateSource } from '../../plugins/runtime-compiler';
 import { registerItemReferenceRuntime } from './item-references';
 
@@ -231,5 +231,34 @@ describe('Ember native runtime: a curried component per call site', () => {
     expect(after[1]).toBe(first[1]);
     expect(after[2]).toBe(first[2]);
     expect(created).toHaveLength(3);
+  });
+});
+
+describe('Ember native runtime: a curried helper per call site', () => {
+  const helper = function fmt() {};
+
+  test('(helper …) is one value per site and render context while the definition is the same', () => {
+    const ctx = {};
+    const a = () => 'a';
+    const first = $_helperHelper([() => helper, a], {}, ctx, 0);
+    expect(isCurried(first, CURRIED_HELPER)).toBe(true);
+    const b = () => 'b';
+    // the expression evaluated again: the value it gave, with the arguments of now
+    expect($_helperHelper([() => helper, b], {}, ctx, 0)).toBe(first);
+    expect(getCurried(first)!.positional).toEqual([b]);
+    // another expression, another render context
+    expect($_helperHelper([() => helper, a], {}, ctx, 1)).not.toBe(first);
+    expect($_helperHelper([() => helper, a], {}, {}, 0)).not.toBe(first);
+    // another definition
+    const other = function other() {};
+    const second = $_helperHelper([() => other, a], {}, ctx, 0);
+    expect(second).not.toBe(first);
+    expect($_helperHelper([() => other, a], {}, ctx, 0)).toBe(second);
+  });
+
+  test('control: a call without its site is a new value each time', () => {
+    const ctx = {};
+    const first = $_helperHelper([() => helper], {}, ctx);
+    expect($_helperHelper([() => helper], {}, ctx)).not.toBe(first);
   });
 });

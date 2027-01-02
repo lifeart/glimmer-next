@@ -117,7 +117,7 @@ describe('EMBER_NATIVE: curry sites (G9) and dynamic components', () => {
     expect(c).toContain('$_componentHelper([() => Cmp], { a: () => this.x, b: 1 }, this, 0)');
   });
 
-  test('(component …) passes its call site; (helper …) and (modifier …) do not', () => {
+  test('(component …) and (helper …) pass their call site; (modifier …) does not', () => {
     const c = code(
       '{{yield (component A) (component B a=1) (helper fmt) (modifier tagIt)}}',
       NATIVE,
@@ -125,7 +125,7 @@ describe('EMBER_NATIVE: curry sites (G9) and dynamic components', () => {
     );
     expect(c).toContain('$_componentHelper([() => A], {}, this, 0)');
     expect(c).toContain('$_componentHelper([() => B], { a: 1 }, this, 1)');
-    expect(c).toContain('$_helperHelper([() => fmt], {}, this)');
+    expect(c).toContain('$_helperHelper([() => fmt], {}, this, 2)');
     expect(c).toContain('$_modifierHelper([() => tagIt], {}, this)');
   });
 
@@ -146,7 +146,7 @@ describe('EMBER_NATIVE: curry sites (G9) and dynamic components', () => {
       NATIVE,
       ['fmt', 'tagIt', 'concat']
     );
-    expect(c).toContain('$_helperHelper([() => fmt, () => this.a], {}, this)');
+    expect(c).toMatch(/\$_helperHelper\(\[\(\) => fmt, \(\) => this\.a\], \{\}, this, \d+\)/);
     expect(c).toMatch(
       /\$_modifierHelper\(\[\(\) => tagIt, \(\) => \$_maybeHelper\(concat, \["a", \$_argThunk\(\(\) => this\.b\)\], \{\}, this, \d+\)\], \{\}, this\)/
     );
@@ -259,14 +259,35 @@ describe('Ember compat: (component …) call sites', () => {
     expect(context).toMatch(/^ctx\d+$/);
   });
 
-  test('(helper …) and (modifier …) are called as before', () => {
+  test('(helper …) passes its site as (component …) does; (modifier …) is called as before', () => {
     const c = code('{{yield (helper "x") (modifier "y")}}', COMPAT);
-    expect(c).toContain('$_helperHelper(["x"], {})');
+    expect(c).toContain('$_helperHelper(["x"], {}, this, 0)');
     expect(c).toContain('$_modifierHelper(["y"], {})');
+  });
+
+  test('(helper …): each expression has its own index, in a block with the block\'s context', () => {
+    const c = code(
+      '{{#let (helper "x" this.a) (if this.c (helper "x" 1) (helper "x" 2)) as |h g|}}{{h}}{{g}}{{/let}}{{#each this.rows as |row|}}<Row @h={{helper "x" row}} />{{/each}}',
+      COMPAT,
+      ['Row']
+    );
+    const found = [...c.matchAll(/\$_helperHelper\(\["x"[^\]]*\], \{\}, (\w+), (\d+)\)/g)].map(
+      (m) => [m[1], Number(m[2])]
+    );
+    expect(found).toHaveLength(4);
+    expect(found.slice(0, 3).map(([context]) => context)).toEqual(['this', 'this', 'this']);
+    expect(found[3]![0]).toMatch(/^ctx\d+$/);
+    expect(new Set(found.map(([, site]) => site)).size).toBe(4);
   });
 
   test('control: a standalone build passes no site', () => {
     const standalone = { IS_GLIMMER_COMPAT_MODE: true };
+    expect(code('{{yield (helper "x" this.a)}}', standalone)).toMatch(
+      /\$_helperHelper\(\["x", [^\]]*this\.a[^\]]*\], \{\}\)/
+    );
+    expect(
+      code('{{#let (helper "x" this.a) as |h|}}{{h}}{{/let}}', standalone)
+    ).toMatch(/\$_helperHelper\(\["x", [^\]]*this\.a[^\]]*\], \{\}\)/);
     expect(code('{{yield (component "x-a" a=this.x)}}', standalone)).toContain(
       '$_componentHelper(["x-a"], { a: () => this.x })'
     );
