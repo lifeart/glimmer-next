@@ -355,6 +355,13 @@ export interface TemplateSourceOptions {
    * resolve by name through the host (G11). Omitted / `true`: strict.
    */
   strictMode?: boolean;
+  /**
+   * AST transforms, as `RuntimeCompileOptions.transforms`: visitors that run
+   * on the parsed template before codegen. A host checks the template with
+   * one (a read-only visitor), or rewrites it. Absent or empty, the source is
+   * what it is without the option.
+   */
+  transforms?: readonly AstTransform[];
 }
 
 /**
@@ -416,6 +423,7 @@ export function compileTemplateSource(
     filename: options.moduleName || 'runtime-template',
     lexicalScope: options.lexicalScope,
     strictMode: options.strictMode,
+    transforms: options.transforms,
     // The AOT assembler's per-template flag surfacing (plugins/test.ts).
     flags: {
       ...flags,
