@@ -2493,10 +2493,9 @@ function _component(
     comp.prototype === undefined
       ? // @ts-expect-error construct signature
         comp(args, fw)
-      : // @ts-expect-error construct signature
-        new (comp as unknown as Component<any>)(args, fw);
+      : Reflect.construct(comp as unknown as Function, [args, fw]);
   if (isFn(instance)) {
-    instance = new instance(args, fw);
+    instance = Reflect.construct(instance, [args, fw]);
   }
   if ($template in instance) {
     addToTree(scope, instance, 'from $template');
