@@ -102,8 +102,10 @@ describe('the render node of an {{#in-element}} block (Ember native runtime)', (
     await syncDom();
   }
 
-  // The content of `element` without the node ids of a development build.
-  const html = (element: Element) => element.innerHTML.replace(/ data-node-id="\d+"/g, '');
+  // The content of `element` without the node ids of a development build (an
+  // attribute of an element, the text of a comment).
+  const html = (element: Element) =>
+    element.innerHTML.replace(/ data-node-id="\d+"/g, '').replace(/<!--.*?-->/g, '<!---->');
   const capture = (parent: ComponentLike) => flat(captureRenderTree([parent]));
   const keywords = (parent: ComponentLike) =>
     capture(parent).filter((node) => node.type === 'keyword');
@@ -193,8 +195,11 @@ describe('the render node of an {{#in-element}} block (Ember native runtime)', (
     // and is not among what the component renders in place
     const component = nodeOf(parent, instance);
     expect(component.children.map((child) => child.instance)).not.toContain(leaf.instance);
+    // its last node is the comment that holds the block's place
     expect(component.bounds!.parentElement).toBe(fixture.container);
-    expect((component.bounds!.lastNode as Element).tagName).toBe('P');
+    expect(component.bounds!.lastNode).toBe(fixture.container.lastChild);
+    expect(component.bounds!.lastNode.nodeType).toBe(8);
+    expect((component.bounds!.lastNode.previousSibling as Element).tagName).toBe('P');
 
     destroyElementSync(parent, false, fixture.api);
     expect(dest.childNodes).toHaveLength(0);
@@ -432,6 +437,127 @@ describe('the render node of an {{#in-element}} block (Ember native runtime)', (
     expect(html(two)).toBe('<p>two</p>');
     one.remove();
     two.remove();
+  });
+
+  test('an empty comment holds the place of the block, and is the bounds of a component that is only the block', async () => {
+    const Only = compileNative('{{#in-element dest}}<b>in</b>{{/in-element}}', { dest });
+    const { parent } = render(compileNative('<p>before</p><Only /><i>after</i>', { Only }));
+    expect(html(dest)).toBe('<b>in</b>');
+    expect(html(fixture.container)).toBe('<p>before</p><!----><i>after</i>');
+    const place = fixture.container.childNodes[1]!;
+    expect(place.nodeType).toBe(8);
+
+    const all = capture(parent);
+    const block = all.find((node) => node.type === 'keyword')!;
+    const only = all.find((node) => node.children.includes(block))!;
+    expectBounds(only, fixture.container, place, place);
+    // the block's own bounds stay its nodes in the destination
+    expectBounds(block, dest, dest.firstChild, dest.lastChild);
+
+    destroyElementSync(parent, false, fixture.api);
+    expect(html(fixture.container)).toBe('');
+    expect(dest.childNodes).toHaveLength(0);
+  });
+
+  test('the comment stands where the block is written, between text and in a branch', async () => {
+    const self: Record<string, unknown> = { on: true };
+    const { parent } = render(
+      withSelf(
+        compileNative(
+          'a{{#in-element dest insertBefore=null}}1{{/in-element}}b{{#if this.on}}<p>{{#in-element dest insertBefore=null}}2{{/in-element}}</p>{{/if}}',
+          { dest },
+        ),
+        self,
+      ),
+    );
+    const texts = () => Array.from(dest.textContent!).sort().join('');
+    expect(texts()).toBe('12');
+    const [a, place, b] = Array.from(fixture.container.childNodes);
+    expect([a!.nodeValue, place!.nodeType, b!.nodeValue]).toEqual(['a', 8, 'b']);
+    const inBranch = () => Array.from(fixture.container.querySelector('p')!.childNodes);
+    expect(inBranch().map((node) => node.nodeType)).toEqual([8]);
+    const first = inBranch()[0]!;
+
+    await set(self, 'on', false);
+    expect(texts()).toBe('1');
+    expect(fixture.container.querySelector('p')).toBe(null);
+    expect(first.isConnected).toBe(false);
+    expect(place!.isConnected).toBe(true);
+
+    await set(self, 'on', true);
+    expect(texts()).toBe('12');
+    expect(inBranch().map((node) => node.nodeType)).toEqual([8]);
+
+    destroyElementSync(parent, false, fixture.api);
+    expect(dest.childNodes).toHaveLength(0);
+    expect(place!.isConnected).toBe(false);
+  });
+
+  test('a list row that is only the block has a node in the list, which leaves with the row', async () => {
+    const template = () =>
+      compileNative(
+        '<ul>{{#each this.rows key="@identity" as |row|}}{{#in-element dest insertBefore=null}}<b>{{row}}</b>{{/in-element}}{{/each}}</ul>',
+        { dest },
+      );
+    const places = () =>
+      Array.from(fixture.container.querySelector('ul')!.childNodes).filter(
+        (node) => node.nodeType === 8,
+      ).length;
+    // what a list of one row has
+    const single = render(withSelf(template(), { rows: ['x'] }));
+    const one = places();
+    destroyElementSync(single.parent, false, fixture.api);
+    expect(fixture.container.querySelector('ul')).toBe(null);
+
+    const self: Record<string, unknown> = { rows: ['a', 'b', 'c'] };
+    const { parent } = render(withSelf(template(), self));
+    const rendered = () => Array.from(dest.querySelectorAll('b'), (b) => b.textContent).sort();
+    expect(rendered()).toEqual(['a', 'b', 'c']);
+    const perRow = (places() - one) / 2;
+    expect(perRow).toBeGreaterThanOrEqual(1);
+    expect(Number.isInteger(perRow)).toBe(true);
+
+    await set(self, 'rows', ['c', 'a']);
+    expect(rendered()).toEqual(['a', 'c']);
+    expect(places()).toBe(one + perRow);
+
+    await set(self, 'rows', ['a']);
+    expect(rendered()).toEqual(['a']);
+    expect(places()).toBe(one);
+
+    destroyElementSync(parent, false, fixture.api);
+    expect(dest.querySelectorAll('b')).toHaveLength(0);
+  });
+
+  test('without the Ember dialect the block leaves no node in its place', () => {
+    setNativeContentBinding(null);
+    runtime.EMBER_NATIVE = false;
+    runtime.WITH_EMBER_INTEGRATION = false;
+    const span = fixture.document.createElement('span');
+    const wrapper = $_inElement(
+      dest,
+      () => [span as unknown as Node],
+      fixture.root as never,
+      IN_ELEMENT_CLEAR,
+    ) as unknown as ComponentLike;
+    expect(dest.firstChild).toBe(span);
+    expect(wrapper[RENDERED_NODES_PROPERTY]).toEqual([]);
+  });
+
+  test('an Ember host without the native runtime has the comment too', () => {
+    setNativeContentBinding(null);
+    runtime.EMBER_NATIVE = false;
+    const span = fixture.document.createElement('span');
+    const wrapper = $_inElement(
+      dest,
+      () => [span as unknown as Node],
+      fixture.root as never,
+      IN_ELEMENT_CLEAR,
+    ) as unknown as ComponentLike;
+    expect(dest.firstChild).toBe(span);
+    const nodes = wrapper[RENDERED_NODES_PROPERTY] as unknown as Node[];
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0]!.nodeType).toBe(8);
   });
 
   test('without the native runtime the scope of the block is no in-element node of the render tree', () => {
