@@ -7,6 +7,7 @@ import {
   tagsToRevalidate,
   relatedTags,
   relatedTagsForCell,
+  type Cell,
 } from '@/core/reactive';
 import { isRehydrationScheduled } from './ssr/rehydration-state';
 import { HOST_HOOKS } from '@/core/host-hooks';
@@ -129,6 +130,42 @@ function resubscribeUnreachedTags(sharedTags: MergedCell[], from: number) {
 }
 
 /**
+ * Takes the formulas that depend on the changed `cell` and have to run again
+ * into `sharedTags`, out of `relatedTags`: they subscribe again when they
+ * re-evaluate. `written` is the id the next tag would have got when the cell
+ * was written last (`tagsToRevalidate`). A formula with that id or a later one
+ * was created after the write: what it evaluated, and what its opcodes
+ * applied, already has the written value. It stays subscribed and is not run
+ * again, as Glimmer does not compute a reference again for a tag that was
+ * dirtied before the reference was created. A formula created before the
+ * write runs, and so does any formula after a later write of the cell. A cell
+ * that is no longer queued (flushed on its own during the pass) has no such
+ * id: the caller passes `Infinity`, and every formula runs.
+ */
+function takeStaleTags(cell: Cell, written: number, sharedTags: MergedCell[]) {
+  const subTags = relatedTags.get(cell.id);
+  if (subTags === undefined) {
+    return;
+  }
+  let fresh: MergedCell[] | null = null;
+  for (const tag of subTags) {
+    if (tag.id < written) {
+      sharedTags.push(tag);
+    } else {
+      (fresh ??= []).push(tag);
+    }
+  }
+  subTags.clear();
+  if (fresh === null) {
+    relatedTags.delete(cell.id);
+  } else {
+    for (let i = 0; i < fresh.length; i++) {
+      subTags.add(fresh[i]);
+    }
+  }
+}
+
+/**
  * Fully synchronous DOM sync — no Promise allocation, no async/await overhead.
  *
  * The pass ends in a `finally`: a binding that throws aborts it, and the
@@ -153,27 +190,24 @@ function syncDomSync() {
     // ordering because parent cells are allocated first during render.
     const primaryCells =
       tagsToRevalidate.size > 1
-        ? Array.from(tagsToRevalidate).sort((a, b) => a.id - b.id)
-        : tagsToRevalidate;
+        ? Array.from(tagsToRevalidate.keys()).sort((a, b) => a.id - b.id)
+        : tagsToRevalidate.keys();
     for (const cell of primaryCells) {
       executeTag(cell, false);
-      const subTags = relatedTags.get(cell.id);
-      if (subTags !== undefined) {
+      if (relatedTags.has(cell.id)) {
         if (IS_DEV_MODE && (globalThis as any).__gxtDebugSync) {
           const names: string[] = [];
-          subTags.forEach(t => names.push(t._debugName || '?'));
-          console.log('[SYNC] cell.id=' + cell.id + ' DELETE relatedTags, had: [' + names.join(',') + ']');
+          relatedTags.get(cell.id)!.forEach(t => names.push(t._debugName || '?'));
+          console.log('[SYNC] cell.id=' + cell.id + ' relatedTags: [' + names.join(',') + ']');
         }
-        relatedTags.delete(cell.id);
         // P8: reuse the module-level scratch buffer instead of allocating.
         if (sharedTags === null) { sharedTags = _sharedTagsScratch; sharedTags.length = 0; }
-        for (const tag of subTags) sharedTags.push(tag);
-        subTags.clear();
+        takeStaleTags(cell, tagsToRevalidate.get(cell) ?? Infinity, sharedTags);
       } else if (IS_DEV_MODE && (globalThis as any).__gxtDebugSync) {
         console.log('[SYNC] cell.id=' + cell.id + ' no relatedTags');
       }
     }
-    if (sharedTags !== null) {
+    if (sharedTags !== null && sharedTags.length > 0) {
       sortSharedTags(sharedTags);
       const epoch = nextExecutionEpoch();
       for (; sharedDone < sharedTags.length; ) {
@@ -226,10 +260,11 @@ export function flushRevalidation(): boolean {
   if (tagsToRevalidate.size === 0) {
     return false;
   }
+  // [cell, the id the next tag would have got when it was written last]
   const primaryCells = Array.from(tagsToRevalidate);
   tagsToRevalidate.clear();
   if (primaryCells.length > 1) {
-    primaryCells.sort((a, b) => a.id - b.id);
+    primaryCells.sort((a, b) => a[0].id - b[0].id);
   }
   let sharedTags: MergedCell[] | null = null;
   let sharedDone = 0;
@@ -237,17 +272,15 @@ export function flushRevalidation(): boolean {
   const wasRendering = isRendering();
   setIsRendering(true);
   try {
-    for (const cell of primaryCells) {
+    for (let i = 0; i < primaryCells.length; i++) {
+      const cell = primaryCells[i][0];
       executeTag(cell, false);
-      const subTags = relatedTags.get(cell.id);
-      if (subTags !== undefined) {
-        relatedTags.delete(cell.id);
+      if (relatedTags.has(cell.id)) {
         if (sharedTags === null) sharedTags = [];
-        for (const tag of subTags) sharedTags.push(tag);
-        subTags.clear();
+        takeStaleTags(cell, primaryCells[i][1], sharedTags);
       }
     }
-    if (sharedTags !== null) {
+    if (sharedTags !== null && sharedTags.length > 0) {
       sortSharedTags(sharedTags);
       const epoch = nextExecutionEpoch();
       for (; sharedDone < sharedTags.length; ) {
@@ -284,19 +317,16 @@ async function syncDomAsync() {
     // See syncDomSync for rationale: parent-first ordering by tag.id.
     const primaryCells =
       tagsToRevalidate.size > 1
-        ? Array.from(tagsToRevalidate).sort((a, b) => a.id - b.id)
-        : tagsToRevalidate;
+        ? Array.from(tagsToRevalidate.keys()).sort((a, b) => a.id - b.id)
+        : tagsToRevalidate.keys();
     for (const cell of primaryCells) {
       await executeTag(cell, true);
-      const subTags = relatedTags.get(cell.id);
-      if (subTags !== undefined) {
-        relatedTags.delete(cell.id);
+      if (relatedTags.has(cell.id)) {
         if (sharedTags === null) sharedTags = [];
-        for (const tag of subTags) sharedTags.push(tag);
-        subTags.clear();
+        takeStaleTags(cell, tagsToRevalidate.get(cell) ?? Infinity, sharedTags);
       }
     }
-    if (sharedTags !== null) {
+    if (sharedTags !== null && sharedTags.length > 0) {
       sortSharedTags(sharedTags);
       const epoch = nextExecutionEpoch();
       for (; sharedDone < sharedTags.length; ) {
