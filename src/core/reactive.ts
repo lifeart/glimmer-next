@@ -26,8 +26,12 @@ export const opsForTag: Map<
   number,
   Array<tagOp>
 > = new Map();
-// REVISION replacement, we use a set of tags to revalidate
-export const tagsToRevalidate: Set<Cell> = new Set();
+// REVISION replacement: the cells written since the last pass, each with the
+// id the next tag will get, read when it was written last (`queueRevalidation`).
+// A formula whose id is not lower was created after that write: all it ever
+// evaluated and applied is newer than the write, and a pass does not run it
+// again for it (runtime.ts `takeStaleTags`).
+export const tagsToRevalidate: Map<Cell, number> = new Map();
 // List of derived tags for each cell
 export const relatedTags: Map<number, Set<MergedCell>> = new Map();
 
@@ -44,6 +48,10 @@ export function currentGlobalRevision() {
 }
 export function bumpGlobalRevision() {
   return ++_globalRevision;
+}
+/** Queues `cell` for the next pass, as written now (see `tagsToRevalidate`). */
+export function queueRevalidation(cell: Cell): void {
+  tagsToRevalidate.set(cell, tagId);
 }
 export const cellsMap = new WeakMap<
   object,
@@ -258,7 +266,7 @@ export class Cell<T extends unknown = unknown> {
     if (changed) {
       this._revision = bumpGlobalRevision();
     }
-    tagsToRevalidate.add(this);
+    tagsToRevalidate.set(this, tagId);
     scheduleRevalidate();
     // Dev-only Redux DevTools notification — see `setDevtoolsCellNotifier`.
     // Folds away entirely in lib builds (IS_DEV_MODE === false); a single
@@ -673,7 +681,7 @@ export function applyDeferredCellUpdate(
   if (changed) {
     cell._revision = bumpGlobalRevision();
   }
-  tagsToRevalidate.add(cell);
+  tagsToRevalidate.set(cell, tagId);
   scheduleRevalidate();
   // Mirror Cell.update's dev-only DevTools notification for host-deferred
   // updates (e.g. Ember's runloop drain). Same zero-cost-when-off guard.

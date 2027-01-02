@@ -31,7 +31,7 @@ import {
   cellsMap,
   bumpGlobalRevision,
   currentGlobalRevision,
-  tagsToRevalidate,
+  queueRevalidation,
   relatedTags,
   relatedTagsForCell,
   opsForTag,
@@ -88,7 +88,7 @@ export function dirtyCell(cell: Cell<unknown>): void {
   cell._revision = bumpGlobalRevision();
   const id = cell.id;
   if (relatedTags.has(id) || opsForTag.has(id)) {
-    tagsToRevalidate.add(cell);
+    queueRevalidation(cell);
   }
   // Always signal: like Glimmer's DIRTY_TAG -> scheduleRevalidate, a host uses
   // this hook as "reactive state changed" (Ember: open a runloop so async

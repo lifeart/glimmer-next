@@ -349,18 +349,19 @@ export function $_helperHelper(
 /**
  * Resolve a value for attribute/property binding, preserving reactivity.
  */
-// What `resolveBindingValue` returns. Under EMBER_NATIVE a reactive binding
-// that was read here carries `first`, the value of that read, for the
-// binding's first apply: Glimmer evaluates a binding once when it creates it,
-// and read a second time by the opcode, a getter runs twice. (A binding given
-// as a tag was not read: it has no `first`. Other builds return the two
-// fields.)
+// What `resolveBindingValue` returns. Under the Ember dialect (EMBER_NATIVE
+// or WITH_EMBER_INTEGRATION) a reactive binding that was read here carries
+// `first`, the value of that read, for the binding's first apply: Glimmer
+// evaluates a binding once when it creates it, and read a second time by the
+// opcode, a getter runs twice. (A binding given as a tag was not read: it has
+// no `first`. A standalone build returns the two fields, and its opcode reads
+// the binding again.)
 type BindingValue = { result: unknown; isReactive: boolean; first?: unknown };
 
 // `opcodeFor` for the reactive binding `resolved`: its first apply takes the
 // value that was read when it was resolved, where there is one.
 function opcodeForBinding(resolved: BindingValue, op: (value: unknown) => void) {
-  if (EMBER_NATIVE && 'first' in resolved) {
+  if ((EMBER_NATIVE || WITH_EMBER_INTEGRATION) && 'first' in resolved) {
     return opcodeForValue(resolved.result as AnyCell, op, resolved.first);
   }
   return opcodeFor(resolved.result as AnyCell, op);
@@ -371,6 +372,27 @@ function opcodeForBinding(resolved: BindingValue, op: (value: unknown) => void) 
 // whatever its getters lead to.
 function readBinding(getter: Function): unknown {
   return EMBER_NATIVE || WITH_EMBER_INTEGRATION ? bindingValue(getter) : deepFnValue(getter);
+}
+
+// The value of the new binding formula `f`, read as its opcode reads it: in
+// the opcode's own frame, rendering and with no tracker, whatever frame the
+// binding is created in. That read subscribes the formula to its cells.
+// An Ember compat host can create an element inside a computation of its own:
+// the computation depends on what the binding read, as it does when the
+// binding is read in its frame. (The native runtime's `checkOpcode` adds them
+// to the render frame itself.)
+function readCreatedBinding(f: MergedCell): unknown {
+  let first: unknown;
+  checkOpcode(f, (value) => {
+    first = value;
+  });
+  if (!EMBER_NATIVE) {
+    const outer = getTracker();
+    if (outer !== null && f.relatedCells !== null) {
+      f.relatedCells.forEach((cell) => outer.add(cell));
+    }
+  }
+  return first;
 }
 
 function resolveBindingValue(
@@ -387,17 +409,14 @@ function resolveBindingValue(
     // `set()`. Force the `isConst` computation, and when it really is const +
     // empty, materialize the leaf cell and re-wrap so the binding becomes
     // genuinely reactive.
-    // (EMBER_NATIVE: read as an opcode reads it, which is the read that
-    // subscribes the formula to its cells; the binding's first apply then takes
+    // (Ember dialect: read as an opcode reads it, in the opcode's own frame,
+    // which is the read that subscribes the formula to its cells whatever
+    // frame the binding is created in; the binding's first apply then takes
     // this value, see `opcodeForBinding`.)
-    let v0: unknown;
-    if (EMBER_NATIVE) {
-      checkOpcode(f, (value) => {
-        v0 = value;
-      });
-    } else {
-      v0 = f.value; // side effect: computes f.isConst + relatedCells
-    }
+    const v0 =
+      EMBER_NATIVE || WITH_EMBER_INTEGRATION
+        ? readCreatedBinding(f)
+        : f.value; // side effect: computes f.isConst + relatedCells
     if (f.isConst) {
       if (
         (v0 === null || v0 === undefined || v0 === '') &&
@@ -405,21 +424,17 @@ function resolveBindingValue(
       ) {
         f.destroy();
         const f2 = formula(() => readBinding(value as Function), debugName);
-        let v2: unknown;
-        if (EMBER_NATIVE) {
-          checkOpcode(f2, (value) => {
-            v2 = value;
-          });
-        } else {
-          v2 = f2.value;
-        }
+        const v2 =
+          EMBER_NATIVE || WITH_EMBER_INTEGRATION ? readCreatedBinding(f2) : f2.value;
         if (!f2.isConst) {
           registerLeafOwnersForFormula(f2);
-          return EMBER_NATIVE
+          return EMBER_NATIVE || WITH_EMBER_INTEGRATION
             ? { result: f2, isReactive: true, first: v2 }
             : { result: f2, isReactive: true };
         }
-        const v2b = f2.value;
+        // (The Ember dialect takes the value it read; a standalone build
+        // reads the constant again.)
+        const v2b = EMBER_NATIVE || WITH_EMBER_INTEGRATION ? v2 : f2.value;
         f2.destroy();
         return { result: v2b, isReactive: false };
       }
@@ -429,7 +444,7 @@ function resolveBindingValue(
     // Reactive: register leaf-object owners so a nested-property `set()` on a
     // held object (e.g. `this.nullObject.message`) dirties this cell.
     registerLeafOwnersForFormula(f);
-    return EMBER_NATIVE
+    return EMBER_NATIVE || WITH_EMBER_INTEGRATION
       ? { result: f, isReactive: true, first: v0 }
       : { result: f, isReactive: true };
   }

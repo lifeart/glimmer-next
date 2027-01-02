@@ -1015,22 +1015,38 @@ export class BasicListComponent<T extends { id: number }> {
       }
     }
     this.tag = tag;
-    // When the each source is a dynamic expression (a MergedCell formula) whose
-    // deps include a LEAF object read off the render context (e.g.
-    // `{{#each-in (get this.hashes this.hashes.type)}}` — the source reads
-    // `this.hashes` then `.type` on the raw held object, which taps no cell),
-    // register each tracked cell's held object as a value-owner of its
-    // (ownerObj, ownerKey) with the Ember host. Then a nested
-    // `set(this.hashes, 'type', ...)` reaches the source formula through
-    // SyncCore's reverse lookup → the list re-iterates. The host hook is a no-op
-    // when the host hasn't installed it (standalone glimmer-next).
-    if (
-      this.tag instanceof MergedCell
-    ) {
-      // Force the formula to compute once so relatedCells is populated.
-      (this.tag as MergedCell).value;
-      registerLeafOwnersForFormula(this.tag as MergedCell);
+  }
+  /**
+   * Called once the list's opcode is bound, which read the list for the first
+   * time: the list is read once when it is created, as Glimmer reads it.
+   *
+   * When the each source is a dynamic expression (a MergedCell formula) whose
+   * deps include a LEAF object read off the render context (e.g.
+   * `{{#each-in (get this.hashes this.hashes.type)}}` — the source reads
+   * `this.hashes` then `.type` on the raw held object, which taps no cell),
+   * register each tracked cell's held object as a value-owner of its
+   * (ownerObj, ownerKey) with the Ember host. Then a nested
+   * `set(this.hashes, 'type', ...)` reaches the source formula through
+   * SyncCore's reverse lookup → the list re-iterates. The host hook is a no-op
+   * when the host hasn't installed it (standalone glimmer-next).
+   *
+   * An Ember compat host can create a list inside a computation of its own:
+   * the computation depends on what the list read, as it does when the list
+   * is read in its frame. (The native runtime's opcode adds them to the
+   * render frame itself.)
+   */
+  protected listBound() {
+    const tag = this.tag;
+    if (!(tag instanceof MergedCell)) {
+      return;
     }
+    if (WITH_EMBER_INTEGRATION && !EMBER_NATIVE) {
+      const outer = getTracker();
+      if (outer !== null && tag.relatedCells !== null) {
+        tag.relatedCells.forEach((cell) => outer.add(cell));
+      }
+    }
+    registerLeafOwnersForFormula(tag);
   }
   private relocateItem(marker: Comment, anchor: Node, parent: Node) {
     // Defensive: anchor is the same marker we're about to move. This can
@@ -1998,6 +2014,7 @@ export class SyncListComponent<
         this.syncList(normalizeIterableValue<T>(value));
       }),
     );
+    this.listBound();
   }
   fastCleanup() {
     const { keyMap, bottomMarker, topMarker, indexMap, indexFormulaMap, api } =
@@ -2363,6 +2380,7 @@ export class AsyncListComponent<
         await this.syncList(normalizeIterableValue<T>(value));
       }),
     );
+    this.listBound();
   }
   async fastCleanup() {
     const { bottomMarker, topMarker, keyMap, indexMap, indexFormulaMap, api } =
