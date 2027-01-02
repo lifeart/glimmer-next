@@ -32,6 +32,7 @@ import {
   MergedCell,
   removeOpcode,
   formula,
+  bindingValue,
   deepFnValue,
   getTagId,
   tagsFromRange,
@@ -365,12 +366,19 @@ function opcodeForBinding(resolved: BindingValue, op: (value: unknown) => void) 
   return opcodeFor(resolved.result as AnyCell, op);
 }
 
+// Reads an attribute or property binding's getter: the value it returns under
+// the Ember dialect (`bindingValue`: a function is a value there), else
+// whatever its getters lead to.
+function readBinding(getter: Function): unknown {
+  return EMBER_NATIVE || WITH_EMBER_INTEGRATION ? bindingValue(getter) : deepFnValue(getter);
+}
+
 function resolveBindingValue(
   value: unknown,
   debugName: string
 ): BindingValue {
   if (isFn(value)) {
-    const f = formula(() => deepFnValue(value as Function), debugName);
+    const f = formula(() => readBinding(value as Function), debugName);
     // A fresh formula's `isConst` is the default `false` until its `.value` has
     // been read once during render (the getter populates it as a side effect).
     // Treating any not-yet-computed formula as reactive and registering an opcode
@@ -396,7 +404,7 @@ function resolveBindingValue(
         materializeAbsentPathCell(value as Function)
       ) {
         f.destroy();
-        const f2 = formula(() => deepFnValue(value as Function), debugName);
+        const f2 = formula(() => readBinding(value as Function), debugName);
         let v2: unknown;
         if (EMBER_NATIVE) {
           checkOpcode(f2, (value) => {
@@ -699,7 +707,9 @@ export function $nativeClass(
   const resolved = resolveBindingValue(value, 'class-attr');
   const { result, isReactive } = resolved;
   if (!isReactive) {
-    $attr(api, element, 'class', result, destructors);
+    // `$attr` reads a function as a binding's getter: one that is the value
+    // here is handed over as the value of a getter.
+    $attr(api, element, 'class', isFn(result) ? () => result : result, destructors);
     return;
   }
   let applied: unknown = NOT_APPLIED;
@@ -721,7 +731,7 @@ export function $nativeClass(
 }
 
 function classListPart(modifier: Attr): string {
-  let value: unknown = isFn(modifier) ? deepFnValue(modifier) : modifier;
+  let value: unknown = isFn(modifier) ? readBinding(modifier) : modifier;
   if (value !== null && value !== undefined && isTagLike(value)) {
     value = (value as AnyCell).value;
   }
@@ -1593,6 +1603,12 @@ export function $_inElement(
         // @ts-ignore $_eval may exist on ctx
         if (ctx?.$_eval) { this.$_eval = ctx.$_eval; }
       }
+      // Ember dialect: an empty comment holds the block's place where it is
+      // written, as Glimmer leaves one. It is the wrapper's node, so what the
+      // block is written in has a node there: a component whose whole template
+      // is the block has bounds, and a list row or a branch that starts or
+      // ends with the block has a first and a last node.
+      const place: Node[] = EMBER_NATIVE || WITH_EMBER_INTEGRATION ? [api.comment('')] : [];
       if (deferToMount) {
         host = this;
         // @ts-expect-error symbol index
@@ -1601,10 +1617,10 @@ export function $_inElement(
           this[MOUNT_REPARSE_HOOK] = undefined;
           renderInElementBody();
         };
-        return $_fin([], this);
+        return $_fin(place, this);
       }
       renderInElementBody();
-      return $_fin([], this);
+      return $_fin(place, this);
     } as unknown as Component<any>,
     {},
     ctx,

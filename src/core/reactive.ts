@@ -1301,6 +1301,30 @@ export function deepFnValue(fn: Function | Fn) {
   }
 }
 
+/**
+ * The value of an attribute or property binding under the Ember dialect
+ * (EMBER_NATIVE or WITH_EMBER_INTEGRATION): `getter` is called once, a cell it
+ * returns is read, and a function it returns is the value (Glimmer assigns a
+ * function to a property and leaves it out of an attribute; it never calls
+ * it).
+ *
+ * The binding is told from a value by its position, not by its shape: what
+ * `$attr` / `$prop` are handed for a dynamic value is the getter the compiler
+ * built around the expression (or one the host built), and every expression
+ * the Ember dialect compiles evaluates to the value itself. An argument is
+ * read through the args object, which calls only the getters the compiler
+ * branded (`$_argThunk`); a block param through `$__bpv`; a `{{#let}}` binding
+ * is called where it is read (`() => x()`); a helper call returns the helper's
+ * result. Standalone gxt keeps `deepFnValue`: its templates pass getters as
+ * values.
+ */
+export function bindingValue(getter: Function | Fn) {
+  const value = getter();
+  return typeof value === 'object' && value !== null && isTagLike(value)
+    ? value.value
+    : value;
+}
+
 export function cell<T>(value: T, debugName?: string) {
   return new Cell(value, debugName);
 }
