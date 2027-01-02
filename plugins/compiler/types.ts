@@ -393,6 +393,11 @@ export interface HelperValue extends SerializedValueBase {
   readonly named: Map<string, SerializedValue>;
   /** Source range of the helper path expression (for source map name resolution) */
   readonly pathRange?: SourceRange;
+  /**
+   * Ember compat: the call is a mustache in content position (`{{helper arg}}`,
+   * `{{(helper arg)}}`), whose result is content as it is (see `contentCall`).
+   */
+  readonly content?: boolean;
 }
 
 /**
@@ -1149,6 +1154,27 @@ export function helper(
   pathRange?: SourceRange
 ): HelperValue {
   return { kind: 'helper', name, positional, named, sourceRange, pathRange };
+}
+
+/**
+ * `value`, a mustache in content position, marked as one when it is a helper
+ * call and the template is compiled for Ember compat: Glimmer appends what a
+ * helper returns without asking what it is, so a returned component or
+ * function is text, while a value the template reads (`{{this.value}}`) is
+ * dynamic content. The call passes the mark to the host's helper dispatch
+ * (`$_maybeHelper`'s last argument), which knows whether the callee is a
+ * helper. The Ember native build's call is not marked (the mark would be in
+ * every app's templates), and neither is standalone gxt's.
+ */
+export function contentCall(
+  ctx: { flags: { WITH_EMBER_INTEGRATION?: boolean; EMBER_NATIVE?: boolean } },
+  value: SerializedValue
+): SerializedValue {
+  return value.kind === 'helper' &&
+    ctx.flags.WITH_EMBER_INTEGRATION === true &&
+    ctx.flags.EMBER_NATIVE !== true
+    ? { ...value, content: true }
+    : value;
 }
 
 /**

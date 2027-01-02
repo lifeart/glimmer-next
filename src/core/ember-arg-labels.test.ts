@@ -61,25 +61,25 @@ describe('EMBER_ARG_LABELS: compat emission', () => {
 
   test('a helper binding: this-paths and an argument, after its call site', () => {
     expect(code('{{fn this.myFunc this.arg1 @a}}', flags, ['fn'])).toContain(
-      `$_maybeHelper(fn, [$_argThunk(() => this.myFunc), $_argThunk(() => this.arg1), $_argThunk(() => $a.a)], {}, this, 0, { positional: ["this.myFunc", "this.arg1", "@a"] })`,
+      `$_maybeHelper(fn, [$_argThunk(() => this.myFunc), $_argThunk(() => this.arg1), $_argThunk(() => $a.a)], {}, this, 0, { positional: ["this.myFunc", "this.arg1", "@a"] }, true)`,
     );
   });
 
   test('a helper by name: after its context, and no call site', () => {
     expect(code('{{my-helper this.x}}', flags)).toMatch(
-      /\$_maybeHelper\("my-helper", \[[^\]]*this\.x[^\]]*\], \{\}, this, undefined, \{ positional: \["this\.x"\] \}\)/,
+      /\$_maybeHelper\("my-helper", \[[^\]]*this\.x[^\]]*\], \{\}, this, undefined, \{ positional: \["this\.x"\] \}, true\)/,
     );
   });
 
   test('a block param path, and a literal', () => {
     expect(code('{{#let this.x as |y|}}{{fn y.z "lit"}}{{/let}}', flags, ['fn'])).toContain(
-      `{}, this, 0, { positional: ["y.z", null] })`,
+      `{}, this, 0, { positional: ["y.z", null] }, true)`,
     );
   });
 
   test('a helper by name keeps its context, before the labels', () => {
     expect(code('{{my-helper this.a b=this.b}}', flags)).toContain(
-      `$_maybeHelper("my-helper", [$_argThunk(() => this.a)], { b: $_argThunk(() => this.b) }, this, undefined, { positional: ["this.a"], named: { b: "this.b" } })`,
+      `$_maybeHelper("my-helper", [$_argThunk(() => this.a)], { b: $_argThunk(() => this.b) }, this, undefined, { positional: ["this.a"], named: { b: "this.b" } }, true)`,
     );
   });
 
@@ -91,13 +91,13 @@ describe('EMBER_ARG_LABELS: compat emission', () => {
 
   test('literal arguments only: no labels (guard)', () => {
     expect(code('{{concat "a" "b"}}', flags, ['concat'])).toContain(
-      '$_maybeHelper(concat, ["a", "b"], {}, this, 0)',
+      '$_maybeHelper(concat, ["a", "b"], {}, this, 0, undefined, true)',
     );
   });
 
   test('flag off: no labels (guard)', () => {
     expect(code('{{fn this.myFunc @a}}', COMPAT, ['fn'])).toContain(
-      '$_maybeHelper(fn, [$_argThunk(() => this.myFunc), $_argThunk(() => $a.a)], {}, this, 0)]',
+      '$_maybeHelper(fn, [$_argThunk(() => this.myFunc), $_argThunk(() => $a.a)], {}, this, 0, undefined, true)]',
     );
     expect(code(`<button {{on-ext 'click' this.foo}}>x</button>`, COMPAT)).toContain(
       '$_maybeModifier("on-ext", $n, ["click", this.foo], {})]',
@@ -142,7 +142,7 @@ describe('EMBER_ARG_LABELS: the callee of a call read from a path', () => {
 
   test('the callee follows the labels of the arguments', () => {
     expect(code('{{this.fmt this.a b=this.b}}', flags)).toContain(
-      `{ positional: ["this.a"], named: { b: "this.b" }, callee: "this.fmt" })`,
+      `{ positional: ["this.a"], named: { b: "this.b" }, callee: "this.fmt" }, true)`,
     );
     expect(code('<div {{this.mod this.a}}></div>', flags)).toContain(
       `{ positional: ["this.a"], callee: "this.mod" })`,
@@ -150,11 +150,11 @@ describe('EMBER_ARG_LABELS: the callee of a call read from a path', () => {
   });
 
   test('an argument, a member of a binding and a block param are paths too', () => {
-    expect(code('{{@fmt 1}}', flags)).toContain(`{ callee: "@fmt" })`);
+    expect(code('{{@fmt 1}}', flags)).toContain(`{ callee: "@fmt" }, true)`);
     expect(code('<div {{@mod}}></div>', flags)).toContain(`{ callee: "@mod" })`);
-    expect(code('{{x.fmt 1}}', flags, ['x'])).toContain(`{ callee: "x.fmt" })`);
+    expect(code('{{x.fmt 1}}', flags, ['x'])).toContain(`{ callee: "x.fmt" }, true)`);
     expect(code('<div {{x.mod}}></div>', flags, ['x'])).toContain(`{ callee: "x.mod" })`);
-    expect(code('{{#let this.h as |h|}}{{h 1}}{{/let}}', flags)).toContain(`{ callee: "h" })`);
+    expect(code('{{#let this.h as |h|}}{{h 1}}{{/let}}', flags)).toContain(`{ callee: "h" }, true)`);
     expect(code('{{#let this.m as |m|}}<div {{m}}></div>{{/let}}', flags)).toContain(
       `{ callee: "m" })`,
     );

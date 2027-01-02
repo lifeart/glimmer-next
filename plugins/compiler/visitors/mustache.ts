@@ -7,7 +7,7 @@
 import type { ASTv1 } from '@glimmer/syntax';
 import type { CompilerContext, VisitFn } from '../context';
 import type { SerializedValue, HBSControlExpression, HBSNode, SourceRange } from '../types';
-import { literal, path, helper, getter, raw, isSerializedValue } from '../types';
+import { literal, path, helper, getter, raw, isSerializedValue, contentCall } from '../types';
 import { getNodeRange, resolvePath, serializeValueToString, getPathPartRanges, getPathExpressionString, hasRealBinding } from './utils';
 import { blockSlotName } from '../utils/js-utils';
 import { INTERNAL_HELPERS, SYMBOLS } from '../serializers/symbols';
@@ -340,6 +340,12 @@ export function visitMustache(
   return wrapTrustedHtml(visitHelperMustache(ctx, node, hashArgs, wrap, range));
 }
 
+// A mustache that is content, not the value of an attribute or an argument
+// (alone or among the parts of a quoted one).
+function inContentPosition(ctx: CompilerContext): boolean {
+  return !ctx.inAttributeValue && !ctx.inAttributeConcat;
+}
+
 /**
  * Handle mustache with non-path expression (literals, sub-expressions).
  */
@@ -371,11 +377,13 @@ function visitMustacheLiteral(
     const subResult = getVisit(ctx)(ctx, pathNode, false);
     if (subResult === null) return null;
     if (isSerializedValue(subResult)) {
+      // `{{(helper arg)}}` is the call `{{helper arg}}`.
+      const call = inContentPosition(ctx) ? contentCall(ctx, subResult) : subResult;
       if (wrap) {
         // Wrap in getter
-        return getter(subResult, range);
+        return getter(call, range);
       }
-      return subResult;
+      return call;
     }
     return null;
   }
@@ -834,7 +842,7 @@ function visitSimpleMustache(
     // Reactivity for arg values is already provided by the component arg
     // getter, so wrapping here is both unnecessary and harmful.
     if (_wrap && !ctx.inAttributeValue) {
-      return getter(noArgHelper, range);
+      return getter(inContentPosition(ctx) ? contentCall(ctx, noArgHelper) : noArgHelper, range);
     }
     return noArgHelper;
   }
@@ -844,7 +852,8 @@ function visitSimpleMustache(
   // - Known bindings (direct call or maybeHelper with WITH_HELPER_MANAGER)
   // - Unknown helpers (maybeHelper with scope resolution)
   // - Built-in helpers (symbol lookup)
-  const helperValue = helper(pathName, [], hashArgs, range, pathRange);
+  const namedOnly = helper(pathName, [], hashArgs, range, pathRange);
+  const helperValue = inContentPosition(ctx) ? contentCall(ctx, namedOnly) : namedOnly;
   // Wrap in a getter for reactivity, mirroring visitHelperMustache (the
   // positional-args path). Without this, a named-args-only helper mustache
   // like `{{hello foo=this.foo}}` is emitted as a bare value and the runtime
@@ -890,7 +899,8 @@ function visitHelperMustache(
   // By returning a structured 'helper' SerializedValue, each positional
   // param retains its sourceRange through buildValue() → streaming serialization.
   const pathRange = getNodeRange(pathExpr);
-  const helperValue = helper(pathName, positional, hashArgs, range, pathRange);
+  const call = helper(pathName, positional, hashArgs, range, pathRange);
+  const helperValue = inContentPosition(ctx) ? contentCall(ctx, call) : call;
 
   if (wrap) {
     // Wrap in getter - use the getter type so buildValue handles it properly

@@ -213,7 +213,7 @@ export function buildValue(
       return B.raw(value.code, value.sourceRange);
 
     case 'helper':
-      return buildHelper(ctx, value.name, value.positional, value.named, ctxName, value.sourceRange, value.pathRange);
+      return buildHelper(ctx, value.name, value.positional, value.named, ctxName, value.sourceRange, value.pathRange, value.content === true);
 
     case 'getter':
       // In compat mode, $__log is not wrapped in a reactive getter: it fires
@@ -869,7 +869,9 @@ function buildHelper(
   named: ReadonlyMap<string, SerializedValue>,
   ctxName: string,
   sourceRange?: SourceRange,
-  pathRange?: SourceRange
+  pathRange?: SourceRange,
+  // Ember compat: the call is a mustache in content position (`contentCall`).
+  content = false
 ): JSExpression {
   // Trusting mustache marker (`{{{expr}}}` under EMBER_TRUSTED_HTML): the
   // mustache visitor wrapped the normal (already getter-wrapped) inner value in
@@ -1094,7 +1096,7 @@ function buildHelper(
     // When WITH_HELPER_MANAGER is enabled, even known bindings go through
     // maybeHelper for runtime lifecycle management (passing function reference).
     if (ctx.flags.WITH_HELPER_MANAGER) {
-      return buildMaybeHelper(ctx, name, positional, named, ctxName, sourceRange, resolvedName, pathRange);
+      return buildMaybeHelper(ctx, name, positional, named, ctxName, sourceRange, resolvedName, pathRange, content);
     }
     // Known helper binding - build args without compat-mode reactive getter
     // wrapping. For direct calls, paths should be plain values, not getters.
@@ -1105,7 +1107,7 @@ function buildHelper(
   }
 
   // Unknown helper - use maybe helper wrapper with $scope for resolution
-  const maybeHelperExpr = buildMaybeHelper(ctx, name, positional, named, ctxName, sourceRange, undefined, pathRange);
+  const maybeHelperExpr = buildMaybeHelper(ctx, name, positional, named, ctxName, sourceRange, undefined, pathRange, content);
 
   // In compat mode, wrap {{unbound expr}} calls with caching logic.
   // The unbound helper should snapshot the value once and never update.
@@ -1432,7 +1434,8 @@ function buildMaybeHelper(
   ctxName: string,
   sourceRange?: SourceRange,
   resolvedRef?: string,
-  nameRange?: SourceRange
+  nameRange?: SourceRange,
+  content = false
 ): JSExpression {
   // Ember native layer (G4): literal-or-thunk arguments (buildNativeArg).
   const native = ctx.flags.EMBER_NATIVE === true;
@@ -1514,6 +1517,21 @@ function buildMaybeHelper(
   // called.) The call of a name is unchanged: it passes its context, in which
   // the host resolves the name. Standalone gxt's call is unchanged too.
   const emberSite = resolvedRef !== undefined && ctx.flags.WITH_EMBER_INTEGRATION === true;
+
+  if (content) {
+    // A call in content position (`contentCall`, Ember compat) says so after
+    // the labels, in the one shape of a call with labels, for a binding and a
+    // name alike.
+    return B.call(SYMBOLS.MAYBE_HELPER, [
+      helperRef,
+      B.array(posArgs),
+      namedProps.length > 0 ? B.object(namedProps) : B.emptyObject(),
+      B.id(ctxName),
+      emberSite ? B.num(ctx.helperSiteCounter++) : B.undef(),
+      labels ?? B.undef(),
+      B.bool(true),
+    ], sourceRange);
+  }
 
   if (labels !== null) {
     // One shape for known and unknown helpers: `(ref, [args], {named}, ctx,
